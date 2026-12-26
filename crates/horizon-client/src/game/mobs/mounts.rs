@@ -2825,9 +2825,8 @@ mod tests {
     #[ignore = "daily"]
     fn a_camel_offered_food_it_does_not_eat_seats_nobody() {
         let mut resources = None;
-        let Some(mut game) = server_game(&mut resources) else {
-            return;
-        };
+        let mut game = server_game(&mut resources)
+            .expect("set HORIZON_TEST_RESOURCES to valid prepared resources");
         let click = || {
             Some(crate::game::InteractTarget {
                 id: 7,
