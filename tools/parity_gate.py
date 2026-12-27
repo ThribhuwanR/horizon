@@ -76,13 +76,14 @@ def download(artifact):
 
 def tree_harnesses(sha):
     """The names tools/parity.py runs at a commit, from its own files and as it reads them (harnesses() there)."""
-    listed = train.run("git", "ls-tree", "--name-only", sha, "tools/").splitlines()
+    # -z: without it git quotes a name with a letter outside ASCII, which would match nothing here.
+    listed = train.run("git", "ls-tree", "-z", "--name-only", sha, "tools/").split("\0")
     names = [match[1] for path in listed if (match := re.fullmatch(r"tools/test_(.+)_parity\.py", path))]
     # Only a script with these words can set one: the others are not read one by one.
-    grep = subprocess.run(["git", "grep", "-lE", "PARITY_(MANUAL|SHARDS)", sha, "--", "tools/test_*_parity.py"],
+    grep = subprocess.run(["git", "grep", "-lzE", "PARITY_(MANUAL|SHARDS)", sha, "--", "tools/test_*_parity.py"],
                           cwd=train.ROOT, capture_output=True, text=True)
     require(grep.returncode in (0, 1), "the commit's harnesses could not be read")
-    setting = {line.partition(":")[2] for line in grep.stdout.splitlines()}
+    setting = {line.partition(":")[2] for line in grep.stdout.split("\0")}
     found = set()
     for name in names:
         path = f"tools/test_{name}_parity.py"
