@@ -166,6 +166,55 @@ class Reruns(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(reexec.missing(textwrap.dedent(source).split("\n")), [])
 
+    def test_a_command_bound_above_or_through_a_block_or_closure_is_followed(self):
+        for source in (
+            """
+                let mut a =
+                    Command::new(std::env::current_exe().unwrap());
+                a.args(["--exact", "actor"]);
+                a.status().unwrap();""",
+            """
+                let mut a: std::process::Command = {
+                    Command::new(exe)
+                };
+                a.args(["--exact", "actor"]);
+                a.status().unwrap();""",
+            """
+                let base = || Command::new(exe);
+                let mut a = base();
+                a.args(["--exact", "actor"]);
+                a.status().unwrap();""",
+        ):
+            with self.subTest(source=source):
+                lines = textwrap.dedent(source).split("\n")
+                self.assertEqual(len(reexec.missing(lines)), 1)
+                self.assertIn('a.args(["--include-ignored", "--exact", "actor"]);', "\n".join(reexec.fix(lines)))
+
+    def test_a_command_made_inside_an_argument_is_not_the_outer_one(self):
+        nested = 'String::from_utf8(Command::new("pwd").arg({}).output().unwrap().stdout)'
+        for flags, found in ((('"--include-ignored"', '"-P"'), 0), (('"-q"', '"--include-ignored"'), 1)):
+            for source in (f"""
+                let mut a = Command::new(exe);
+                a.args(["--exact", "actor"]);
+                a.arg({flags[0]}).env("PWD", {nested.format(flags[1])});
+                a.status();""", f"""
+                Command::new(exe).env("PWD", {nested.format(flags[1])}).args([{flags[0]}, "--exact", n]).status();"""):
+                with self.subTest(source=source):
+                    self.assertEqual(len(reexec.missing(textwrap.dedent(source).split("\n"))), found)
+
+    def test_commands_whose_statements_alternate_each_gain_the_flag(self):
+        lines = textwrap.dedent("""
+            let mut a = Command::new(&exe);
+            let mut b = Command::new(&exe);
+            b.args(["--exact", "b"]);
+            a.args(["--exact", "a"]);
+            b.status();
+            a.status();""").split("\n")
+        fixed = reexec.fix(lines)
+        self.assertEqual(fixed[3:5], ['b.args(["--include-ignored", "--exact", "b"]);',
+                                      'a.args(["--include-ignored", "--exact", "a"]);'])
+        self.assertEqual(reexec.fix(fixed), fixed)
+
     def test_a_copy_of_the_executable_is_scanned_without_current_exe(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "copy.rs"

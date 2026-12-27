@@ -40,7 +40,10 @@ BOUNDARY = re.compile(r"[()\[\];{}]")
 LINE_REST = re.compile(r"(?:[^\S\n]*(?=\n|\Z))?")
 NEWLINE = re.compile(r"\n")
 # `let mut c = std::process::` before a `Command::new(`.
-VARIABLE = re.compile(r"\b(\w+)\s*(?::[^=;{}]*)?=\s*(?:\w+\s*::\s*)*\Z")
+VARIABLE = re.compile(r"\b(\w+)\s*(?::[^=;{}]*)?=\s*(?:\{\s*)*(?:\w+\s*::\s*)*\Z")
+# How far before a `Command::new(` its variable is looked for.
+BINDING = 400
+NESTING = re.compile(r"Command::new\(|[()\[\]{},]")
 SKIP = re.compile(r"//\s*reexec_include_ignored:\s*skip\b")
 
 
@@ -61,10 +64,30 @@ def pieces(code, start, limit):
         yield begin, limit
 
 
+def without_nested(code, begin, end):
+    """The parts of the statement `code[begin:end]` outside any command made inside its brackets (an argument's value,
+    say), whose own arguments and `.output()` say nothing about the statement's command."""
+    spans, position, depth, nested = [], begin, 0, None
+    for match in NESTING.finditer(code, begin, end):
+        token = match[0]
+        if nested is not None and (depth == nested if token == "," else token in ")]}" and depth <= nested):
+            position, nested = match.start(), None
+        if token in ")]}":
+            depth -= 1
+        elif token != ",":
+            if nested is None and depth > 0 and token.startswith("Command"):
+                spans.append((position, match.start()))
+                nested = depth
+            depth += 1
+    return spans if nested is not None else [*spans, (position, end)]
+
+
 def command_spans(code, start):
     """The spans of blanked `code` that build and run the command made at `start`: the statement there and, when it
-    puts the command in a variable, the later ones that name it, up to the one that runs it. At most 40 lines, and
-    never past the end of the helper that returns it built (a `}` left of the first line)."""
+    puts the command in a variable, the later ones that name it, up to the one that runs it. Where the statement
+    neither runs it nor puts it in a variable (a closure makes it, say), every later one without a command of its own
+    counts. At most 40 lines, and never past the end of the helper that returns it built (a `}` left of the first
+    line)."""
     line = code.rfind("\n", 0, start) + 1
     indent = len(code[line:start]) - len(code[line:start].lstrip())
     limit = len(code)
@@ -74,19 +97,19 @@ def command_spans(code, start):
             limit = newline.start()
             break
     spans, name = [], None
+    if bound := VARIABLE.search(code, max(0, start - BINDING), start):
+        name = re.compile(rf"\b{bound[1]}\b")
     for begin, end in pieces(code, start, limit):
-        first = begin == start
-        if first:
-            bound = VARIABLE.search(code, line, start)
-            name = re.compile(rf"\b{bound[1]}\b") if bound else None
-        elif name is None or not name.search(code, begin, end):
-            continue
-        elif START.search(code, begin, end):
-            if re.compile(rf"\b{name.pattern}\s*=").search(code, begin, end):
-                break  # the name now holds another command
-            continue
-        spans.append((begin, end))
-        if END.search(code, begin, end) or (first and name is None):
+        own = without_nested(code, begin, end)
+        if begin != start:
+            if name and not any(name.search(code, *span) for span in own):
+                continue
+            if any(START.search(code, *span) for span in own):
+                if name and re.compile(rf"\b{name.pattern}\s*=").search(code, begin, end):
+                    break  # the name now holds another command
+                continue
+        spans += own
+        if any(END.search(code, *span) for span in own):
             break
     return spans
 
@@ -116,18 +139,19 @@ def missing(lines):
 
 def fix(lines):
     text = "\n".join(lines)
-    for _, exact, code in reversed(lacking(text)):
+    edits = {}
+    for _, exact, code in lacking(text):
         if arg := SINGLE_ARG.search(code, 0, exact.start()):
             # Keep the original .arg call, including any comments and line breaks around its argument.
-            offset = arg.start()
-            insert = '.arg("--include-ignored")'
-        else:
-            offset = exact.start()
-            insert = '"--include-ignored", '
-            line = text.rfind("\n", 0, offset) + 1
-            if text[line:].partition("\n")[0].strip() == f"{exact.group()},":
-                insert = f'"--include-ignored",\n{text[line:offset]}'
-        text = text[:offset] + insert + text[offset:]
+            edits[arg.start()] = '.arg("--include-ignored")'
+            continue
+        offset = exact.start()
+        line = text.rfind("\n", 0, offset) + 1
+        alone = text[line:].partition("\n")[0].strip() == f"{exact.group()},"
+        edits[offset] = f'"--include-ignored",\n{text[line:offset]}' if alone else '"--include-ignored", '
+    # From the last to the first: two commands' statements may alternate, and an edit moves what follows it.
+    for offset in sorted(edits, reverse=True):
+        text = text[:offset] + edits[offset] + text[offset:]
     return text.split("\n")
 
 
