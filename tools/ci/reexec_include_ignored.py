@@ -7,13 +7,14 @@ and passes neither `--ignored` nor `--include-ignored` runs nothing in the child
 reports the test ignored, exits 0, and the parent passes having checked nothing. That is every such test the daily
 tier moved. This script inserts `"--include-ignored"` before the first `"--exact"` of each such rerun (in an
 `.args([...])` list, or `.arg("--include-ignored")` before `.arg("--exact")`), so the child runs the named test as
-before when it is not ignored and runs it too when it is. A rerun is read from its `Command::new(`
-to the `.status()`, `.output()` or `.spawn()` that runs it, or to the end of the helper that returns it built (at
-most 40 lines). Running it again changes nothing.
+before when it is not ignored and runs it too when it is. A rerun is read from its `Command::new(` to the
+`.status()`, `.output()` or `.spawn()` that runs it, or to the end of the helper that returns it built (at most 40
+lines). One kept in a variable is read from the statements that name it, so another command between them doesn't
+count, and neither does what a comment or string says. Running it again changes nothing.
 
 A rerun whose child reads its own argv as launch arguments (`LaunchArguments` takes an argument it does not know as a
 `--key value` pair, so a lone `--include-ignored` would take `--exact` as its value and leave NAME without one) is
-left alone when its lines carry a `// reexec_include_ignored: skip` comment saying so.
+left alone when its statements carry a `// reexec_include_ignored: skip` comment saying so.
 
 Usage: reexec_include_ignored.py [--check]   (--check: list the reruns that lack it, change nothing; exit 1 if any)
 """
@@ -34,56 +35,100 @@ SELECTS = re.compile(r'"--(?:include-)?ignored"')
 EXACT = re.compile(r'(?:\br(?P<hashes>#*)"--exact"(?P=hashes)|"--exact")')
 ARGUMENTS = frozenset({"--exact", "--ignored", "--include-ignored"})
 SINGLE_ARG = re.compile(r"\.\s*arg\s*\(\s*$")
+# What may end a statement, and the brackets inside which it doesn't.
+BOUNDARY = re.compile(r"[()\[\];{}]")
+LINE_REST = re.compile(r"(?:[^\S\n]*(?=\n|\Z))?")
+NEWLINE = re.compile(r"\n")
+# `let mut c = std::process::` before a `Command::new(`.
+VARIABLE = re.compile(r"\b(\w+)\s*(?::[^=;{}]*)?=\s*(?:\w+\s*::\s*)*\Z")
 SKIP = re.compile(r"//\s*reexec_include_ignored:\s*skip\b")
 
 
-def reruns(lines):
-    """(first line, last line) index pairs of every rerun that names `--exact`."""
-    found = []
-    for index, line in enumerate(lines):
-        if START.search(line):
-            indent = len(line) - len(line.lstrip())
-            for end in range(index, min(index + 40, len(lines))):
-                # Run where it is built, or returned built (a helper ending in `}` at or above its indentation).
-                closes = end > index and lines[end].strip() == "}" and len(lines[end]) - len(lines[end].lstrip()) < indent
-                if END.search(lines[end]) or closes:
-                    if any(EXACT.search(text) for text in lines[index:end + 1]):
-                        found.append((index, end))
-                    break
-    return found
+def pieces(code, start, limit):
+    """The spans of the statements in `code[start:limit]`: each ends at a `;`, `{` or `}` outside brackets, and takes
+    what is left of a line with no more code on it (a comment, in blanked text)."""
+    depth, begin = 0, start
+    for match in BOUNDARY.finditer(code, start, limit):
+        if match[0] in "([":
+            depth += 1
+        elif match[0] in ")]":
+            depth -= 1
+        elif depth <= 0:
+            end = LINE_REST.match(code, match.end(), limit).end()
+            yield begin, end
+            depth, begin = 0, end
+    if begin < limit:
+        yield begin, limit
+
+
+def command_spans(code, start):
+    """The spans of blanked `code` that build and run the command made at `start`: the statement there and, when it
+    puts the command in a variable, the later ones that name it, up to the one that runs it. At most 40 lines, and
+    never past the end of the helper that returns it built (a `}` left of the first line)."""
+    line = code.rfind("\n", 0, start) + 1
+    indent = len(code[line:start]) - len(code[line:start].lstrip())
+    limit = len(code)
+    for count, newline in enumerate(NEWLINE.finditer(code, start), 1):
+        text = code[newline.end():code.find("\n", newline.end()) % (len(code) + 1)]
+        if count == 40 or (text.strip() == "}" and len(text) - len(text.lstrip()) < indent):
+            limit = newline.start()
+            break
+    spans, name = [], None
+    for begin, end in pieces(code, start, limit):
+        first = begin == start
+        if first:
+            bound = VARIABLE.search(code, line, start)
+            name = re.compile(rf"\b{bound[1]}\b") if bound else None
+        elif name is None or not name.search(code, begin, end):
+            continue
+        elif START.search(code, begin, end):
+            if re.compile(rf"\b{name.pattern}\s*=").search(code, begin, end):
+                break  # the name now holds another command
+            continue
+        spans.append((begin, end))
+        if END.search(code, begin, end) or (first and name is None):
+            break
+    return spans
+
+
+def reruns(text):
+    """For each rerun in `text` that names `--exact`: where it starts, its spans, and its first `--exact`."""
+    code = rust_tests.blank(text, keep=ARGUMENTS)
+    for start in START.finditer(code):
+        spans = command_spans(code, start.start())
+        exact = next(filter(None, (EXACT.search(code, *span) for span in spans)), None)
+        if exact:
+            yield start.start(), spans, exact, code
+
+
+def lacking(text):
+    """The reruns in `text` that select by `--exact` without `--ignored` or `--include-ignored`, and not marked
+    `// reexec_include_ignored: skip`: (start, first `--exact`, blanked text)."""
+    return [(start, exact, code) for start, spans, exact, code in reruns(text)
+            if not any(SELECTS.search(code, *span) or SKIP.search(text, *span) for span in spans)]
 
 
 def missing(lines):
-    """The reruns among `lines` that select by `--exact` without `--ignored` or `--include-ignored`, and not marked
-    `// reexec_include_ignored: skip`."""
-    found = []
-    for start, end in reruns(lines):
-        command = "\n".join(lines[start:end + 1])
-        arguments = rust_tests.blank(command, keep=ARGUMENTS)
-        if EXACT.search(arguments) and not SELECTS.search(arguments) and not SKIP.search(command):
-            found.append((start, end))
-    return found
+    """lacking()'s reruns, as (first line, line of the `--exact`) indexes."""
+    text = "\n".join(lines)
+    return [(text.count("\n", 0, start), text.count("\n", 0, exact.start())) for start, exact, _ in lacking(text)]
 
 
 def fix(lines):
-    for start, end in missing(lines):
-        command = "\n".join(lines[start:end + 1])
-        arguments = rust_tests.blank(command, keep=ARGUMENTS)
-        exact = EXACT.search(arguments)
-        if arg := SINGLE_ARG.search(arguments, 0, exact.start()):
+    text = "\n".join(lines)
+    for _, exact, code in reversed(lacking(text)):
+        if arg := SINGLE_ARG.search(code, 0, exact.start()):
             # Keep the original .arg call, including any comments and line breaks around its argument.
             offset = arg.start()
             insert = '.arg("--include-ignored")'
         else:
             offset = exact.start()
             insert = '"--include-ignored", '
-        index = start + command.count("\n", 0, offset)
-        column = offset - command.rfind("\n", 0, offset) - 1
-        line = lines[index]
-        if offset == exact.start() and line.strip() == f"{exact.group()},":
-            insert = f'"--include-ignored",\n{line[:column]}'
-        lines[index] = line[:column] + insert + line[column:]
-    return lines
+            line = text.rfind("\n", 0, offset) + 1
+            if text[line:].partition("\n")[0].strip() == f"{exact.group()},":
+                insert = f'"--include-ignored",\n{text[line:offset]}'
+        text = text[:offset] + insert + text[offset:]
+    return text.split("\n")
 
 
 def sources():
@@ -96,7 +141,7 @@ def main(check):
     problems = 0
     for path in sources():
         text = path.read_text(encoding="utf-8")
-        if "current_exe" not in text:
+        if "Command::new" not in text or '--exact"' not in text:
             continue
         lines = text.split("\n")
         found = missing(lines)
