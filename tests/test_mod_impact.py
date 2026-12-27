@@ -57,7 +57,9 @@ class ModImpactTests(unittest.TestCase):
                            "Id::<u8>(1);", "Id::<Vec<u8>> { a: 1 };", "#[allow(dead_code)] let f = Id;",
                            "let f = api::Id;", "let f = ::api::v1::Id;", "values.map(api::Id);", "return api::Id;",
                            "let f = Id::<u8>;", "values.map(api::Id::<Vec<u8>>);", "let all = [api::Id, api::Id];",
-                           "let all = [api::Id; 4];", "f(1, crate::api :: Id);"):
+                           "let all = [api::Id; 4];", "f(1, crate::api :: Id);",
+                           "let r#use = Id;", "let x = (api::Id,);", "let x: (u8,) = (api::Id,);",
+                           "m!{ use } let f = api::Id;", "const X: fn(u8) -> Id = Id;", "f( api::Id ::<u8> , 1);"):
                 with self.subTest(reason=reason, source=source):
                     self.assertEqual(list(impact.source_matches(source, changed)), ["type:Id"])
             for source in ("fn f(x: &[Id]) {}", "fn f(x: &'a [Id]) {}", "fn f(x: &mut [Id]) {}", "let x: Box<[Id]> = y;",
@@ -67,7 +69,10 @@ class ModImpactTests(unittest.TestCase):
                            "fn f(x: &[api::Id]) {}", "let x: Box<[api::Id]> = y;", "type Mine = api::Id;",
                            "type Mine = [api::Id; 4];", "let x: [api::Id; 4] = y;", "let f = api::Id::NONE;",
                            "values.map(Id::new);", "values.map(Id::<u8>::new);", "let f = api::Id::<u8>::new;",
-                           "let f = api::OtherId;", "use api::{a, Id, b};", "use api::{a, v1::Id, b};"):
+                           "let f = api::OtherId;", "use api::{a, Id, b};", "use api::{a, v1::Id, b};", "use{a, api::Id, b};",
+                           "pub(crate) use ::api::{a, v1::{Id, b}, c as d};", "fn f(_: (api::Id,)) {}",
+                           "fn f(_: (Id, u8)) -> (u8, Id) { x }", "pub struct Pair(api::Id, u8);",
+                           "let x: (api::Id, u8) = y;", "let f = api::Id as fn(u8) -> api::Id;"):
                 with self.subTest(reason=reason, source=source):
                     self.assertEqual(list(impact.source_matches(source, changed)), [])
 
@@ -86,7 +91,9 @@ class ModImpactTests(unittest.TestCase):
         # A quadratic scan of either takes minutes.
         changed = {"type:Id": "fields changed"}
         for source in (f"fn f(x: &Id) {{ let data = [{'0, ' * 200_000}]; }}", f"let Id {{ a: [{'0..1, ' * 100_000}], .. }} = x;",
-                       f"fn f(x: &Id) {{ f({'a::' * 200_000}b); }}"):
+                       f"fn f(x: &Id) {{ f({'a::' * 200_000}b); }}",
+                       f"fn f(x: &Id) {{ m!{{ {'use ' * 200_000} }} }}", f"fn f(x: &Id) {{ m!{{ {'let ' * 200_000} }} }}",
+                       f"let f = api::Id{' ' * 200_000}as fn(u8) -> api::Id;"):
             self.assertEqual(list(impact.source_matches(source, changed)), [])
 
     def test_only_full_literals_break_on_a_new_field(self):
