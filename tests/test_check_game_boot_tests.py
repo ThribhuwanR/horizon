@@ -68,7 +68,8 @@ class RustTests(unittest.TestCase):
                 self.assertTrue(rust_tests.functions(source)[0].is_test)
                 self.assertEqual(check.offenders(source, ["with_game"])[0][1], "with_game")
         for attribute in ("cfg_attr(test, allow(dead_code))", "cfg_attr(test, allow(test))", "cfg_attr(test)",
-                          "m([#[cfg_attr(test, test)] fn g() {}])"):
+                          "m([#[cfg_attr(test, test)] fn g() {}])",
+                          "cfg_attr(test, m([#[cfg_attr(test, test)] fn g() {}]))"):
             with self.subTest(attribute=attribute):
                 self.assertFalse(rust_tests.functions(f"#[{attribute}]\nfn t() {{}}\n")[-1].is_test)
 

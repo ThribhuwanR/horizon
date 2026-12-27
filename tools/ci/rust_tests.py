@@ -39,10 +39,15 @@ class Function(NamedTuple):
     @property
     def is_test(self):
         """A test in some configuration: `#[test]`, or one behind a condition (`#[cfg_attr(test, test)]`)."""
-        return any(TEST_ATTRIBUTES.match(path) for path in self.attributes) or (
-            "cfg_attr" in self.attributes and any(
-                TEST_ATTRIBUTES.match(path) for start, end in attribute_token_trees(self.attribute_text)
-                for path in conditional_attributes(self.attribute_text[start:end])))
+        if any(TEST_ATTRIBUTES.match(path) for path in self.attributes):
+            return True
+        if "cfg_attr" not in self.attributes:
+            return False
+        spans = attribute_token_trees(self.attribute_text)
+        # As for `attributes`: one inside another's token tree is not this function's.
+        return any(TEST_ATTRIBUTES.match(path) for start, end in spans
+                   if not any(first < start < last for first, last in spans)
+                   for path in conditional_attributes(self.attribute_text[start:end]))
 
     @property
     def is_ignored(self):
