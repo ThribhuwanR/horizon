@@ -7208,12 +7208,8 @@ impl Game<'_> {
                 let state = self.world.block(b[0], b[1], b[2]);
                 let f = self.res.facts().get(state);
                 let face = [last[0] - b[0], last[1] - b[1], last[2] - b[2]];
-                if f.fluid != Fluid::None
-                    && f.fluid_level == 8
-                    && !f.fluid_falling
-                    && !f.waterlogged
-                {
-                    if !first {
+                if f.fluid != Fluid::None && f.fluid_level == 8 && !f.fluid_falling {
+                    if !first && !f.waterlogged {
                         return Some(Hit {
                             pos: b,
                             face,
@@ -7223,7 +7219,18 @@ impl Game<'_> {
                     }
                     let above = self.world.block(b[0], b[1] + 1, b[2]);
                     let same_above = self.res.facts().get(above).fluid == f.fluid;
-                    if let Some((face, point)) =
+                    if !first {
+                        // `BlockGetter.clip` tests a waterlogged block's fluid shape along
+                        // with its outline (`pick`'s hit, which the callers compare): a ray
+                        // through the gap of a fence or bars stops at the water in it.
+                        let [x, y, z] = b.map(f64::from);
+                        let water = [x, y, z, x + 1.0, y + source_height(same_above), z + 1.0];
+                        if let Some(hit) =
+                            outline_stop(origin, dir, self.reach(), b, face, || vec![water])
+                        {
+                            return Some(hit);
+                        }
+                    } else if let Some((face, point)) =
                         clip_start_source(origin, dir, self.reach(), b, same_above)
                     {
                         return Some(Hit {
@@ -13430,6 +13437,15 @@ fn outline_stop(
         inside: false,
     })
 }
+/// How tall a fluid source's shape is (`FlowingFluid.getShape`): the whole block under the
+/// same fluid, `getOwnHeight` (8/9) otherwise.
+fn source_height(same_above: bool) -> f64 {
+    if same_above {
+        1.0
+    } else {
+        f64::from(8.0f32 / 9.0f32)
+    }
+}
 /// `VoxelShape.clip` of a fluid source's shape for a ray that starts in the
 /// source's own block `cell`: the face and point it hits, in `pick_fluid`'s
 /// `Hit` terms. `FlowingFluid.getShape` is the whole block under the same
@@ -13444,11 +13460,7 @@ fn clip_start_source(
     cell: [i32; 3],
     same_above: bool,
 ) -> Option<([i32; 3], [f64; 3])> {
-    let height = if same_above {
-        1.0
-    } else {
-        f64::from(8.0f32 / 9.0f32)
-    };
+    let height = source_height(same_above);
     let probe_y = eye[1] + dir[1] * reach * 1.0e-7;
     if probe_y - f64::from(cell[1]) < height {
         // Direction.values() order; the first of equal dot products wins.
