@@ -53,11 +53,14 @@ class ModImpactTests(unittest.TestCase):
         for reason in ("no longer constructible", "fields changed"):
             changed = {"type:Id": reason}
             for source in ("let f = Id;", "let all = [Id];", "let all = [Id, Id];", "f(&[1], [Id]);", "return Id;",
-                           "values.map(Id);"):
+                           "values.map(Id);", "let all = [Id; 4];", "f([Id; 4]);", "return [Id; 4];",
+                           "Id::<u8>(1);", "Id::<Vec<u8>> { a: 1 };", "#[allow(dead_code)] let f = Id;"):
                 with self.subTest(reason=reason, source=source):
                     self.assertEqual(list(impact.source_matches(source, changed)), ["type:Id"])
             for source in ("fn f(x: &[Id]) {}", "fn f(x: &'a [Id]) {}", "fn f(x: &mut [Id]) {}", "let x: Box<[Id]> = y;",
-                           "type Mine = Id;", "pub(crate) type Mine = Id;", "fn f(x: Id) {}"):
+                           "type Mine = Id;", "pub(crate) type Mine = Id;", "fn f(x: Id) {}",
+                           "type Mine = [Id];", "type Mine = [Id; 4];", "#[allow(dead_code)] type Mine = Id;",
+                           "let x: [Id; 4] = y;", "fn f(x: [Id; 4]) -> [Id; 4] { x }", "Id::<u8>::new();"):
                 with self.subTest(reason=reason, source=source):
                     self.assertEqual(list(impact.source_matches(source, changed)), [])
 
@@ -71,6 +74,12 @@ class ModImpactTests(unittest.TestCase):
                        "let Screen(w, ..) = s;", "let Screen(..) = s;", "let Screen(.., h) = s;"):
             with self.subTest(source=source):
                 self.assertEqual(list(impact.source_matches(source, changed)), [])
+
+    def test_long_sources_are_scanned_in_linear_time(self):
+        # A quadratic scan of either takes minutes.
+        changed = {"type:Id": "fields changed"}
+        for source in (f"fn f(x: &Id) {{ let data = [{'0, ' * 200_000}]; }}", f"let Id {{ a: [{'0..1, ' * 100_000}], .. }} = x;"):
+            self.assertEqual(list(impact.source_matches(source, changed)), [])
 
     def test_only_full_literals_break_on_a_new_field(self):
         screen = {"hash": "type", "kind": "struct", "fields_hash": "old"}
@@ -142,6 +151,7 @@ class ModImpactTests(unittest.TestCase):
             ("file without url", 'id="bad"\n' + native + version.replace('"mod.hmod"', f'{{sha256="{digest}"}}')),
             ("versions of text", 'id="bad"\n' + native + 'versions=["1"]\n'),
             ("id is a number", "id=7\n" + native + version),
+            ("date is a number", 'id="bad"\n' + native + version + version.replace('"2026-01-01"', "7")),
             ("digest is a number", 'id="bad"\n' + native + version.replace(f'"{digest}"', "7")),
         ):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:

@@ -6,6 +6,7 @@ can confuse unrelated names and miss aliases, generated names and mixin targets.
 """
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+import datetime
 import json
 import os
 from pathlib import Path
@@ -63,14 +64,19 @@ def relevant(entry, reason):
 
 
 DELIMITERS = re.compile(r"[{(\[}\])]|\.\.")
+REST_END = re.compile(r"\s*[),]")
+TYPE_ALIAS = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub\s*(?:\([^)]*\))?\s*)?type\b")
+# `::<...>` between a generic struct's name and its fields, up to one level of generics inside.
+TURBOFISH = r"(?:::\s*<[^<>(){};]*(?:<[^<>(){};]*>[^<>(){};]*)*>\s*)?"
 
 
 def rest(text, token, struct):
     """Whether a top-level '..' is a base or rest and not a range: it stands where a field would start, and in a
     tuple nothing follows it (`(..)`, `(a, ..)`, while `(..10)` is a range)."""
-    if text[:token.start()].rstrip()[-1] not in "{(,":
-        return False
-    return struct or text[token.end():].lstrip()[:1] in (")", ",")
+    before = token.start() - 1
+    while text[before].isspace():
+        before -= 1
+    return text[before] in "{(," and (struct or bool(REST_END.match(text, token.end())))
 
 
 def full_literal(text, start):
@@ -91,11 +97,12 @@ def full_literal(text, start):
 
 def constructor_value(text, leaf):
     """Whether a tuple or unit struct's name stands as a value: an argument, an array's or tuple's item, assigned or
-    returned. A slice type (`&[Name]`, `Box<[Name]>`) and a type alias (`type Id = Name;`) are not values."""
+    returned. An array or slice type (`[Name; 4]`, `&[Name]`, `Box<[Name]>`) and a type alias are not values."""
     name = re.escape(leaf)
-    return bool(re.search(rf"[(,]\s*{name}\s*[,)\]]|(?<![&<\w\s])\s*\[\s*{name}\s*[,\]]|\breturn\s+{name}\s*[;}}]", text)
-                or any(not re.match(r"\s*(?:pub\b.*?\s)?type\b", statement, re.S)
-                       for statement in re.findall(rf"([^;{{}}]*)=\s*{name}\s*;", text)))
+    value = re.compile(rf"[(,]\s*{name}\s*[,)\]]|(?<![&<\w\s])\s*\[\s*{name}\s*[,\]]"
+                       rf"|(?:[=(]|\breturn)\s*\[\s*{name}\s*;|\breturn\s+{name}\s*[;}}]|=\s*{name}\s*;")
+    return any(value.search(statement[0]) and not TYPE_ALIAS.match(statement[0])
+               for statement in re.finditer(r"[^;{}]+[;{}]?", text))
 
 
 def source_matches(source, changed):
@@ -108,7 +115,7 @@ def source_matches(source, changed):
         reasons = set(reason.split("; "))
         if reasons <= {"fields changed", "no longer constructible"}:
             built = any("no longer constructible" in reasons or full_literal(text, m.end() - 1)
-                        for m in re.finditer(r"\b" + re.escape(leaf) + r"\s*[{(]", text))
+                        for m in re.finditer(r"\b" + re.escape(leaf) + r"\s*" + TURBOFISH + "[{(]", text))
             if not built and not constructor_value(text, leaf):
                 continue
         yield key
@@ -138,6 +145,8 @@ def matches(path, changed):
 def latest(name, versions, revoked):
     """The newest version neither yanked nor revoked, as `scan` takes it, or None. Raises on a malformed entry."""
     # A date is a quoted string in most entries; TOML also reads an unquoted one, as a date.
+    if not all(isinstance(version["published"], (str, datetime.date)) for version in versions):
+        raise ValueError("bad date")
     for version in sorted(versions, key=lambda v: str(v["published"]), reverse=True):
         file = version.get("file", {}) if isinstance(version.get("file", {}), dict) else {}
         digest = file.get("sha256", version.get("sha256"))
