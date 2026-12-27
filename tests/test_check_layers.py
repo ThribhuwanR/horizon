@@ -238,6 +238,7 @@ class CheckLayersTests(unittest.TestCase):
             ("through features", plain, {"default": ["a"], "a": ["b"], "b": ["a", "dep:mod-api"]}, True),
             ("implicit feature", plain, {"default": ["mod-api"], "mod-api": ["dep:mod-api"]}, True),
             ("a feature of it", plain, {"default": ["mod-api/std"], "mod-api": ["dep:mod-api"]}, True),
+            ("the feature of another", plain, {"default": ["b/std"], "b": ["dep:b", "dep:mod-api"]}, True),
             ("renamed", renamed, {"default": ["index"], "index": ["dep:api"]}, True),
             ("another one of its name", renamed, {"default": ["dep:mod-api"]}, False),
         ):
@@ -259,7 +260,8 @@ class CheckLayersTests(unittest.TestCase):
                 (root / name / "Cargo.toml").write_text(f'[package]\nname = "{name}"\nedition = "2021"\n')
             (root / "Cargo.toml").write_text('[workspace]\nmembers = ["core", "mod-api"]\nresolver = "2"\n')
             manifest = root / "core/Cargo.toml"
-            text = manifest.read_text() + '[dependencies]\napi = { path = "../mod-api", package = "mod-api", optional = true }\n'
+            text = (f'{manifest.read_text()}[dependencies]\n'
+                    'api = { path = "../mod-api", package = "mod-api", optional = true }\n')
             for features, expected in (("", {"core -> mod-api"}), ('default = ["api"]', set())):
                 manifest.write_text(f"{text}[features]\n{features}\n")
                 self.assertEqual(check_layers.optional_edges(check_layers.metadata(root / "Cargo.toml")), expected)

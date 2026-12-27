@@ -152,6 +152,8 @@ def default_dependencies(package):
             enabled.add(entry.removeprefix("dep:"))
         elif "/" in entry and "?/" not in entry:
             enabled.add(entry.partition("/")[0])
+            # Cargo turns on the feature of that name with it.
+            waiting.append(entry.partition("/")[0])
         waiting += features.get(entry, ())
     return enabled
 
@@ -249,8 +251,8 @@ def check(config, graph, base=None, optional=frozenset(), upstream=None):
         if edge in recorded_optional:
             if edge not in optional:
                 problems.append(f"{edge}: listed in 'optional' in {CONFIG_PATH}, but the dependency is no longer "
-                                f"optional, or a default feature turns it on. Keep it behind its feature, or move the code to the right layer "
-                                f"({DOC}{SECTION[layers[crate]]})")
+                                f"optional, or a default feature turns it on. Keep it behind its feature, or move "
+                                f"the code to the right layer ({DOC}{SECTION[layers[crate]]})")
             continue
         problems.append(f"{edge}: {layers[crate]} may not depend on {layers[dep]}. "
                         f"See {DOC}{SECTION[layers[crate]]}: move the code to the right layer, or offer an "
