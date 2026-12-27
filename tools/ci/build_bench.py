@@ -464,7 +464,9 @@ def main():
     def clean(side, tag):
         if cfg.get("cold") and tag == "cargo":
             return  # the pair loop wipes both target dirs before each pair
-        logged(cfg["clean_argv"], wt[side], env_for(side), f"clean-{side}-{tag}.log")
+        secs, code, log = logged(cfg["clean_argv"], wt[side], env_for(side), f"clean-{side}-{tag}.log")
+        if code != 0:  # the run after it would find its artifacts in place and measure nothing
+            raise RuntimeError(f"cargo clean of {side} before {tag} failed: " + tail(log, 400))
 
     def timed_run(side, phase, pair):
         clean(side, phase)
@@ -515,6 +517,8 @@ def main():
             # run rebuilds dependencies cold, not just pair 0.
             for target in targets.values():
                 shutil.rmtree(target, ignore_errors=True)
+                if target.exists():
+                    raise RuntimeError(f"{target} could not be wiped before pair {pair}")
         order = ["base", "branch"] if pair % 2 == 0 else ["branch", "base"]
         for side in order:
             timed_run(side, "cargo", pair)
@@ -552,12 +556,14 @@ def setup_command(run_id: str, config: dict, sync_dir: str = None) -> str:
             "for d in \"$HOME\"/_work/*/*; do "
             "if [ -f \"$d/Cargo.toml\" ]; then BB_SYNC=$d; break; fi; done; fi; "
         )
+    # One chain: BB_LAUNCHED only follows when every step before it worked.
     return (
         f"mkdir -p {remote} && "
-        f"cat > {remote}/runner.py <<'BBEOF'\n{RUNNER_SRC.rstrip()}\nBBEOF\n"
-        f"cat > {remote}/config.json <<'BBEOF2'\n{payload}\nBBEOF2\n"
-        f"{resolve}cd $HOME && setsid nohup python3 {remote}/runner.py {remote}/config.json \"$BB_SYNC\" "
-        f"</dev/null >{remote}/runner.log 2>&1 & echo BB_LAUNCHED; true"
+        f"cat > {remote}/runner.py <<'BBEOF' &&\n{RUNNER_SRC.rstrip()}\nBBEOF\n"
+        f"cat > {remote}/config.json <<'BBEOF2' &&\n{payload}\nBBEOF2\n"
+        f"{{ {resolve}cd $HOME; }} && command -v python3 >/dev/null && "
+        f"{{ setsid nohup python3 {remote}/runner.py {remote}/config.json \"$BB_SYNC\" "
+        f"</dev/null >{remote}/runner.log 2>&1 & }} && echo BB_LAUNCHED"
     )
 
 

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -275,6 +276,39 @@ class SetupCommandTest(unittest.TestCase):
         self.assertLess(cmd.index("BB_SYNC="), cmd.index("cd $HOME"))
 
 
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("setsid"), "runs the box's own shell line")
+    def test_launch_is_only_confirmed_after_every_step(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / "bin").mkdir()
+            python = home / "bin/python3"
+            python.write_text('#!/bin/sh\necho "$@" > "$HOME/started.tmp" && mv "$HOME/started.tmp" "$HOME/started"\n')
+            python.chmod(0o755)
+
+            def launch():
+                return subprocess.run([shutil.which("bash"), "-c", setup_command("run-1", {"run_id": "run-1"})],
+                                      cwd=home, env={**os.environ, "HOME": folder,
+                                                     "PATH": f"{home / 'bin'}{os.pathsep}{os.environ['PATH']}"},
+                                      capture_output=True, text=True, timeout=30)
+
+            (home / "bb").write_text("in the way")
+            refused = launch()
+            self.assertNotIn("BB_LAUNCHED", refused.stdout)
+            self.assertNotEqual(refused.returncode, 0)
+            (home / "bb").unlink()
+            (home / "bb/run-1/config.json").mkdir(parents=True)  # the second file can't be written either
+            self.assertNotIn("BB_LAUNCHED", launch().stdout)
+            self.assertFalse((home / "started").exists())
+            (home / "bb/run-1/config.json").rmdir()
+            self.assertEqual(launch().stdout.strip(), "BB_LAUNCHED")
+            deadline = time.monotonic() + 20
+            while not (home / "started").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertIn("runner.py", (home / "started").read_text())
+            self.assertEqual((home / "bb/run-1/runner.py").read_text(), RUNNER_SRC.rstrip() + "\n")
+            self.assertEqual(json.loads((home / "bb/run-1/config.json").read_text()), {"run_id": "run-1"})
+
+
 class RunnerBehaviourTest(unittest.TestCase):
     """Execute RUNNER_SRC (faked cargo/valgrind, fixture repo) and assert
     on its JSONL records and the trees it leaves behind."""
@@ -400,6 +434,14 @@ class RunnerBehaviourTest(unittest.TestCase):
         _, strict = self._run_runner("unpushed-strict", branch_sha=bogus)
         self.assertEqual(len(self._errors(strict)), 1)
         self.assertFalse(any(r.get("type") == "run" for r in strict))
+
+    def test_a_failed_cargo_clean_stops_the_bench(self):
+        self._require_runner_disk_headroom()
+        _, records = self._run_runner("clean-fails", clean_argv=[sys.executable, "-c", "print('locked'); exit(3)"])
+        errors = self._errors(records)
+        self.assertEqual([error["error_kind"] for error in errors], ["runner-error"])
+        self.assertIn("cargo clean of base before warmup failed: locked", errors[0]["error"])
+        self.assertFalse(any(r.get("type") == "run" for r in records))
 
     def test_branch_from_synced_tree_only_for_unpushed_head(self):
         repo = self.root / "mini"
