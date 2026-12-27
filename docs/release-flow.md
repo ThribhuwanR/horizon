@@ -1048,9 +1048,8 @@ comment on any issue or pull request (`.github/workflows/nightly-command.yml`, `
 - **No repository role.** Reviewers need no permission on the repository: the list file and the workflow are the
   whole of it.
 - **The council stays in charge.**
-  - A council member's `/nightly clear` or `/nightly remove` always applies, also past the day's 12 builds: the next
-    scheduled run then builds the set. A pull request the council removed can only come back when a council member
-    adds it.
+  - A council member's `/nightly clear` or `/nightly remove` always applies. Past the day's 12 builds it saves the
+    set and starts no build. A pull request the council removed can only come back when a council member adds it.
   - A one-line pull request removing a login from `.github/trusted-reviewers.txt` revokes it as soon as it merges
     (the council reviews the file under CODEOWNERS).
   - A line `paused` in that file stops every reviewer's `/nightly` (and triage commands); the council's still work.

@@ -655,11 +655,10 @@ def command() -> None:
         patterns = guarded_patterns(Path(CODEOWNERS).read_text() if Path(CODEOWNERS).exists() else "")
         capped = ""
         if cmd.verb != "status" and len(done := builds_today(now[:10])) >= MAX_BUILDS_PER_DAY:
-            capped = (f"{len(done)} Nightly builds today already, the most a day takes: the next scheduled "
-                      "one (20:17 UTC) builds the set.")
-            # The council can always take something out, or that scheduled build would still ship it.
+            capped = f"{len(done)} Nightly builds today already, the most a day takes"
+            # The council can always take something out, or the next build would still ship it.
             if cmd.verb not in ("clear", "remove") or not is_owner(actor):
-                raise Refused(capped)
+                raise Refused(f"{capped}: the next scheduled one (20:17 UTC) builds the set.")
         results: list[Result] = []
 
         def change(state: dict, builds: str):
@@ -676,7 +675,7 @@ def command() -> None:
         return
     text = result.answer
     if result.build and capped:
-        text += f"\n\n{capped}"
+        text += f"\n\nSaved, but no build started: {capped}."
     elif result.build:
         run = dispatch(repo, issue, f"{issue}-{int(time.time())}", result.dry_run)
         text += f"\n\nBuilding: {run}. I'll answer here when it's {'done' if result.dry_run else 'published'}."

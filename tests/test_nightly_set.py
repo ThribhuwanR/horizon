@@ -79,6 +79,7 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual([[e["number"] for e in state["prs"]] for state in saved], [] if left is None else [left])
                 self.assertEqual(len(answers), 1)
                 self.assertIn("12 Nightly builds today already", answers[0])
+                self.assertEqual(left is not None, "Saved, but no build started" in answers[0])
 
 
 class NoReviewNeededTests(unittest.TestCase):
