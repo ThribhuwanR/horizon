@@ -103,7 +103,9 @@ class ParityIssuesTests(unittest.TestCase):
                         mock.patch.object(sys, "argv", ["parity_issues.py", "--since", since, "--complete"]), \
                         contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(issues.main(), 0)
-                self.assertEqual([call.args[:3] for call in gh.call_args_list[1:]], [("issue", "close", "777")] * closed)
+                # Closed for real, not as a dry run.
+                self.assertEqual([(*call.args[:3], call.kwargs["dry_run"]) for call in gh.call_args_list[1:]],
+                                 [("issue", "close", "777", False)] * closed)
 
     def test_log_tail_matches_exact_harness_and_its_shards_and_retries(self):
         with tempfile.TemporaryDirectory() as folder:
