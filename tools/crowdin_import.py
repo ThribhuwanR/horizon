@@ -504,13 +504,22 @@ def write_record(path: Path, entries: dict[str, str], order: list[str]) -> None:
         path.unlink()
 
 
+def translations(path: Path) -> dict[str, str]:
+    """What a lang file holds, nothing when there is none yet. Stops on one that can't be read: taken as empty, it
+    would be written over, or seed the project with nothing."""
+    file = lang_coverage.LangFile(path)
+    if file.problem and not file.entries and path.exists():
+        raise SystemExit(f"{path}: {file.problem}")
+    return file.entries
+
+
 def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str] | None,
                   lang: Path, review: Path, english: dict[str, str], write: bool,
                   launcher: bool = False) -> dict:
     """One language: its exported text into `lang/<code>.json`, its proofread keys into the record.
     `proofread` is None when Crowdin exported no approved file for it."""
     target = lang / f"{code}.json"
-    existing = lang_coverage.LangFile(target).entries
+    existing = translations(target)
     incoming: dict[str, str] = {}
     dropped: list[str] = []
     plain = set() if launcher else lang_coverage.unformattable()
@@ -635,7 +644,7 @@ def stage(lang: Path, folder: Path, write: bool = True,
         if code not in locales:
             hand_kept.append(code)  # `lmo`, `szl`: no Crowdin language to upload them to
             continue
-        entries = lang_coverage.LangFile(path).entries
+        entries = translations(path)
         if english:  # keys the source no longer (or never) had cannot seed the project
             entries = {name: text for name, text in entries.items() if name in english}
         name = locales[code][0].replace("-", "_") + ".json"
