@@ -245,12 +245,15 @@ class MoveToDaily(unittest.TestCase):
         good, listing = self.row("async_one"), self.root / "list.tsv"
         for bad, named in ((self.row("slow_one", reason="needs data"), "'needs data'"),
                            (self.row("async_one", target="test:extra"), "listed for lib and test:extra")):
-            with self.subTest(named=named), patch.object(move_to_daily, "apply") as apply:
+            # The real writer, on this test's tree.
+            with self.subTest(named=named), patch.object(move_to_daily, "apply", self.apply):
                 listing.write_text("\t".join(good) + "\n" + "\t".join(bad) + "\n")
                 with self.assertRaises(SystemExit) as stopped:
                     move_to_daily.main(["apply", str(listing)])
                 self.assertIn(named, str(stopped.exception))
-                apply.assert_not_called()
+                self.assertEqual(self.source.read_text(), SOURCE)
+                self.assertEqual({path.name: path.read_text() for path in self.policy.iterdir()},
+                                 {"flaky.txt": "pkg tests::listed #1 flaky\n"})
 
     def test_restore_skips_a_file_that_is_gone_and_restores_the_rest(self):
         row = self.row("slow_one")
