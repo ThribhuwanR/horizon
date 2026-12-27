@@ -141,6 +141,7 @@ def edges(packages):
 def default_dependencies(package):
     """The optional dependencies the package's `default` feature turns on, by the name the package gives them."""
     features = package.get("features", {})
+    optional = {dep.get("rename") or dep["name"] for dep in package["dependencies"] if dep.get("optional")}
     enabled, seen, waiting = set(), set(), ["default"]
     while waiting:
         entry = waiting.pop()
@@ -151,9 +152,11 @@ def default_dependencies(package):
         if entry.startswith("dep:"):
             enabled.add(entry.removeprefix("dep:"))
         elif "/" in entry and "?/" not in entry:
-            enabled.add(entry.partition("/")[0])
-            # Cargo turns on the feature of that name with it.
-            waiting.append(entry.partition("/")[0])
+            name = entry.partition("/")[0]
+            enabled.add(name)
+            if name in optional:
+                # Cargo turns on the feature of that name with it.
+                waiting.append(name)
         waiting += features.get(entry, ())
     return enabled
 

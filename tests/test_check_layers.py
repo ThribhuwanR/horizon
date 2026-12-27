@@ -230,6 +230,8 @@ class CheckLayersTests(unittest.TestCase):
                       optional=[{"edge": "core -> mod-api", "reason": "behind a feature"}])
         plain = {"name": "mod-api", "kind": None, "path": "/x/mod-api", "optional": True}
         renamed = dict(plain, rename="api")
+        # Not local, so neither check reports them.
+        others = [{"name": "b", "kind": None, "path": None, "optional": True}, {"name": "c", "kind": None, "path": None}]
         for name, dep, features, on in (
             ("no default", plain, {"index": ["dep:mod-api"]}, False),
             ("default without it", plain, {"default": ["std"], "std": [], "index": ["dep:mod-api"]}, False),
@@ -239,11 +241,12 @@ class CheckLayersTests(unittest.TestCase):
             ("implicit feature", plain, {"default": ["mod-api"], "mod-api": ["dep:mod-api"]}, True),
             ("a feature of it", plain, {"default": ["mod-api/std"], "mod-api": ["dep:mod-api"]}, True),
             ("the feature of another", plain, {"default": ["b/std"], "b": ["dep:b", "dep:mod-api"]}, True),
+            ("the feature named like a mandatory one", plain, {"default": ["c/std"], "c": ["dep:mod-api"]}, False),
             ("renamed", renamed, {"default": ["index"], "index": ["dep:api"]}, True),
             ("another one of its name", renamed, {"default": ["dep:mod-api"]}, False),
         ):
             with self.subTest(name):
-                packages = [{"name": "core", "dependencies": [dep], "features": features}]
+                packages = [{"name": "core", "dependencies": [dep, *others], "features": features}]
                 problems, _ = check_layers.check(config, check_layers.edges(packages), None,
                                                  check_layers.optional_edges(packages))
                 self.assertEqual(len(problems), on, problems)
@@ -251,6 +254,7 @@ class CheckLayersTests(unittest.TestCase):
                 if on:
                     self.assertIn("a default feature turns it on", problems[0])
 
+    @unittest.skipUnless(shutil.which("cargo"), "requires Cargo")
     def test_cargo_reports_the_features_that_turn_an_optional_dependency_on(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
