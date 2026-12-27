@@ -455,7 +455,8 @@ fn an_unplaceable_stand_or_cushion_fails() {
 }
 
 /// `ArmorStandItem.useOn` also asks `level.getEntities(null, box).isEmpty()`: any entity where
-/// the stand would be is its FAIL, a dropped item and the player placing it included.
+/// the stand would be is its FAIL, a dropped item and the player placing it included, but no
+/// spectator.
 #[test]
 #[ignore = "daily"]
 fn an_entity_in_the_way_refuses_the_armor_stand() {
@@ -486,5 +487,13 @@ fn an_entity_in_the_way_refuses_the_armor_stand() {
     game.player = player(&game, at);
     assert_eq!(used(&mut game), (true, true, 0), "the player");
     game.player = player(&game, aside);
-    assert_eq!(used(&mut game), (true, false, 1), "nothing in the way");
+    // A connected client's copy of another player is one of its mobs.
+    let kind = game.res.mob_types()["minecraft:zombie"].clone();
+    let mut other = horizon_client::mobs::Mob::new(8, kind, at, 0.0);
+    game.mobs.push(other.clone());
+    assert_eq!(used(&mut game), (true, true, 0), "another player");
+    other.extra.spectator = true;
+    game.mobs.clear();
+    game.mobs.push(other);
+    assert_eq!(used(&mut game), (true, false, 1), "only a spectator");
 }

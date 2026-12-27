@@ -5243,6 +5243,8 @@ impl Game<'_> {
             || self.cushions.iter().any(|c| touches(extents(c.bounds())))
             || self.entity_handles().any(|h| {
                 with_entity!(self, h, e => !e.is_removed()
+                    // Another player on a connected client is one of the mobs.
+                    && !e.is_spectator()
                     && !self.dragon.iter().any(|d| d.id == e.id())
                     && touches(e.bounds()))
             })
