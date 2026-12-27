@@ -189,7 +189,8 @@ class PublishedModsTests(unittest.TestCase):
         manifest = self.work / "user/Cargo.toml"
         manifest.parent.mkdir()
         package = '[package]\nname = "user"\n'
-        api = {"horizon-mod-api": {"path": "/tree/crates/horizon-mod-api"}}
+        crates = Path("/tree/crates")
+        api = {"horizon-mod-api": {"path": f"{crates}/horizon-mod-api"}}
         path = '{ path = "../sdk/crates/horizon-mod-api" }'
         needed = {"library": {"path": "../library", "package": "mod-library"}}
         for name, text, dependencies in (
@@ -204,7 +205,7 @@ class PublishedModsTests(unittest.TestCase):
         ):
             with self.subTest(name):
                 manifest.write_text(text)
-                published_mods.prepare(manifest, Path("/tree/crates"), ["library"])
+                published_mods.prepare(manifest, crates, ["library"])
                 self.assertEqual(tomllib.loads(manifest.read_text(encoding="utf-8")),
                                  {"package": {"name": "user"}, "dependencies": dependencies | needed})
 
