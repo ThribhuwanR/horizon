@@ -66,6 +66,7 @@ def relevant(entry, reason):
 DELIMITERS = re.compile(r"[{(\[}\])]|\.\.")
 REST_END = re.compile(r"\s*[),]")
 TYPE_ALIAS = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub\s*(?:\([^)]*\))?\s*)?type\b")
+USE = re.compile(r"\buse\s[^;]*;")
 # `::<...>` between a generic struct's name and its fields, up to one level of generics inside.
 TURBOFISH = r"(?:::\s*<[^<>(){};]*(?:<[^<>(){};]*>[^<>(){};]*)*>\s*)?"
 
@@ -97,12 +98,13 @@ def full_literal(text, start):
 
 def constructor_value(text, leaf):
     """Whether a tuple or unit struct's name stands as a value: an argument, an array's or tuple's item, assigned or
-    returned. An array or slice type (`[Name; 4]`, `&[Name]`, `Box<[Name]>`) and a type alias are not values."""
-    name = re.escape(leaf)
+    returned, also through a path (`api::Name`) or with its generics (`Name::<u8>`). An array or slice type
+    (`[Name; 4]`, `&[Name]`, `Box<[Name]>`), a type alias and a `use` are not values."""
+    name = rf"(?:::\s*)?(?:\w+\s*::\s*)*\b{re.escape(leaf)}\s*{TURBOFISH}"
     value = re.compile(rf"[(,]\s*{name}\s*[,)\]]|(?<![&<\w\s])\s*\[\s*{name}\s*[,\]]"
                        rf"|(?:[=(]|\breturn)\s*\[\s*{name}\s*;|\breturn\s+{name}\s*[;}}]|=\s*{name}\s*;")
     return any(value.search(statement[0]) and not TYPE_ALIAS.match(statement[0])
-               for statement in re.finditer(r"[^;{}]+[;{}]?", text))
+               for statement in re.finditer(r"[^;{}]+[;{}]?", USE.sub(";", text)))
 
 
 def source_matches(source, changed):
