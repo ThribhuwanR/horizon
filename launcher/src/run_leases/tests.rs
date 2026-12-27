@@ -283,13 +283,10 @@ fn routing_actor() {
     let root = std::path::PathBuf::from(root);
     if std::env::var("ROUTING_MODE").as_deref() == Ok("launcher") {
         let mut game = Command::new(root.join("install/actor"));
-        game.args([
-            "--include-ignored",
-            "--exact",
-            "run_leases::tests::routing_actor",
-        ])
-        .env("ROUTING_MODE", "game")
-        .current_dir(root.join("instances/player"));
+        game.args(["--exact", "run_leases::tests::routing_actor"])
+            // reexec_include_ignored: skip, the engine reads these words in pairs.
+            .env("ROUTING_MODE", "game")
+            .current_dir(root.join("instances/player"));
         let mut game = crate::launch::wrap(game, &crate::launch::Launch::default()).unwrap();
         // A wrapper may consume engine arguments before starting libtest's receiver.
         // Preserve the declared engine command, whose cwd differs from this launcher.
