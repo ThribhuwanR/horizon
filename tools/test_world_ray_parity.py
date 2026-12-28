@@ -117,7 +117,7 @@ def main():
                                env={**os.environ,key:expected},stdout=log,stderr=subprocess.STDOUT)
         # `Game::bucket_hit`, the block and face an empty bucket's use picks, against the actual clip.
         with (build/f'{side}-bucket.log').open('w') as log:
-            subprocess.run(['cargo','test','-p','horizon-client','--lib','bucket_rays_match_vanilla','--','--ignored'],cwd=lab.ROOT,check=True,
+            subprocess.run(['cargo','test','-p','horizon-client','--lib','bucket_rays_match_vanilla'],cwd=lab.ROOT,check=True,
                            env={**os.environ,'HORIZON_BUCKET_RAYS':f'{bucket_inputs},{build/f"{side}-bucket.txt"}'},stdout=log,stderr=subprocess.STDOUT)
         if 'bucket_rays_match_vanilla ... ok' not in (build/f'{side}-bucket.log').read_text():raise AssertionError('the bucket ray test did not run')
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})

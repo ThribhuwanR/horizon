@@ -116,9 +116,9 @@ fn the_water_in_a_waterlogged_block_keeps_the_height_of_its_first_query() {
 }
 
 /// The bucket rays of tools/test_world_ray_parity.py: the block and face `bucket_hit` picks
-/// against the ones the actual `BlockGetter.clip` returned.
+/// against the ones the actual `BlockGetter.clip` returned. Only the harness sets
+/// HORIZON_BUCKET_RAYS=INPUT,VANILLA; without it there is nothing to compare.
 #[test]
-#[ignore = "needs prepared resources and HORIZON_BUCKET_RAYS=INPUT,VANILLA"]
 fn bucket_rays_match_vanilla() {
     let Some(spec) = std::env::var_os("HORIZON_BUCKET_RAYS") else {
         return;
