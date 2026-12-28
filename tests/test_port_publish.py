@@ -1,3 +1,4 @@
+import itertools
 import json
 from pathlib import Path
 import subprocess
@@ -101,7 +102,7 @@ class PublishTests(unittest.TestCase):
             ("a line of its own", f"{end}\nnotes\n{start}\nmore\n{old}\ntail",
              f"{end}\nnotes\n{start}\nmore\n{new}\ntail"),
             ("text on the marker's line", f"intro {start} NOTES {start}\nold\n{end} tail",
-             f"intro {start} NOTES {new} tail"),
+             f"intro {start} NOTES \n{new}\n tail"),
             ("edited on GitHub's page", f"notes\r\n{start}\r\nold\r\n{end}\r\ntail", f"notes\r\n{new}\r\ntail"),
         ]:
             with self.subTest(name):
@@ -113,6 +114,16 @@ class PublishTests(unittest.TestCase):
         new = f"{start}\nnew\n{end}"
         existing = f"a\n{end}\nb\n{start}\nc"
         self.assertEqual(publish.merged(existing, new), f"a\n{end}\nb\n{new}\nc")
+
+    def test_publishing_again_changes_nothing(self):
+        start, end = publish.START, publish.END
+        new = f"{start}\nnew\n{end}"
+        note = f"{end} inline\nHUMAN NOTE\n{end}"
+        self.assertEqual(publish.merged(note, new), f"{end} inline\nHUMAN NOTE\n{new}")
+        for count in range(7):
+            for parts in itertools.product((start, end, "\n", "note"), repeat=count):
+                once = publish.merged("".join(parts), new)
+                self.assertEqual(publish.merged(once, new), once, parts)
 
     def test_plan_creates_updates_and_tracks(self):
         name = "[26.4] Protocol: packets play/clientbound +1 -0 ~3"
