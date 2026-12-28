@@ -578,7 +578,17 @@ class ProcessTests(unittest.TestCase):
             #[test] fn let_else() { let Some(mut c) = Some(C::new("x")) else { return }; c.output().unwrap(); }
             #[test] fn for_in() { for mut c in [C::new("x")] { c.output().unwrap(); } }
             #[test] fn for_in_vec() { for (i, mut c) in vec![(0, C::new("x"))] { c.output().unwrap(); } }
+            #[test] fn nested() { if let Some((_n, mut c)) = Some((1, C::new("x"))) { c.output().unwrap(); } }
+            #[test] fn later_item() { for (n, mut c) in [(1, d()), (2, C::new("x"))] { c.output().unwrap(); } }
+            #[test] fn by_reference() { for (n, c) in [(1, C::new("x"))].iter_mut() { c.output().unwrap(); } }
+            #[test] fn rest() { let (.., mut c) = (1, 2, C::new("x")); c.output().unwrap(); }
+            #[test] fn ok_arm() { match Ok(C::new("x")) { Err(ui) => {}, Ok(mut c) => { c.status().unwrap(); } } }
             #[test] fn other_element() { let (c, ui) = (C::new("x"), Ui); ui.status(); }
+            #[test] fn other_nested() { if let Some((_c, ui)) = Some((C::new("x"), Ui)) { ui.status(); } }
+            #[test] fn other_of_item() { for (ui, _c) in [(Ui, C::new("x")), (Ui, C::new("y"))] { ui.status(); } }
+            #[test] fn other_after_rest() { let (_c, .., ui) = (C::new("x"), 1, Ui); ui.status(); }
+            #[test] fn other_arm() { match Ok(C::new("x")) { Err(ui) => ui.status(), Ok(_c) => {} } }
+            #[test] fn converted() { if let Some(ui) = Some(C::new("x")).map(Ui::new) { ui.status(); } }
             #[test] fn argument() { if let Some(ui) = wrap(C::new("x")) { ui.status(); } }
             #[test] fn argument_of_new() { for ui in [Ui::new(C::new("x"))] { ui.status(); } }
             #[test] fn builds_only() { let (c, n) = (C::new("x"), 1); let _ = c.get_program(); }
@@ -587,16 +597,21 @@ class ProcessTests(unittest.TestCase):
             """
         self.assertEqual([name for name, _ in names(source)], [
             "tuple", "typed_tuple", "array", "bound_before", "arm", "arm_of_two", "if_let", "if_let_some", "while_let",
-            "let_else", "for_in", "for_in_vec"])
+            "let_else", "for_in", "for_in_vec", "nested", "later_item", "by_reference", "rest", "ok_arm"])
 
     def test_a_type_alias_of_command_starts_a_process(self):
         source = """\
             type Cmd = std::process::Command;
             type r#Raw = tokio::process::Command;
+            type Rooted = ::std::process::Command;
+            type Second = First;
+            type First = Cmd;
             fn run(command: &mut Cmd) { command.status().unwrap(); }
             fn stage() -> Cmd { Cmd::new("x") }
             #[test] fn direct() { Cmd::new("x").output().unwrap(); }
             #[test] fn bound() { let mut c = Raw::new("x"); c.arg("y"); c.output(); }
+            #[test] fn rooted() { Rooted::new("x").output().unwrap(); }
+            #[test] fn first() { First::new("x").output().unwrap(); }
             #[test] fn helper() { run(&mut Cmd::new("x")); }
             #[test] fn returned() { stage().output().unwrap(); }
             #[test] fn builds_only() { let _ = Cmd::new("x"); }
@@ -607,7 +622,27 @@ class ProcessTests(unittest.TestCase):
             }
             """
         self.assertEqual(names(source), [("direct", "runs a Command"), ("bound", "runs a Command"),
+                                         ("rooted", "runs a Command"), ("first", "runs a Command"),
                                          ("helper", "run -> runs a Command"), ("returned", "runs a Command")])
+
+    def test_a_type_alias_of_another_command_starts_no_process(self):
+        source = """\
+            struct Command;
+            impl Command { fn new(_: &str) -> Self { Self } fn status(&self) {} }
+            type C = Command;
+            type D = C;
+            #[test] fn own() { C::new("x").status(); }
+            #[test] fn own_again() { D::new("x").status(); }
+            mod process {
+                use std::process::Command;
+                type C = Command;
+                #[test] fn real() { C::new("x").status().unwrap(); }
+            }
+            """
+        self.assertEqual(names(source), [("real", "runs a Command")])
+        # Without another `Command` in the file, the bare name is a process's, wherever it is imported.
+        self.assertEqual(names("use std::process::*; type C = Command;\n"
+                               '#[test] fn t() { C::new("x").status().unwrap(); }'), [("t", "runs a Command")])
 
     def test_a_helper_called_through_a_self_or_super_path_is_named(self):
         source = """\
