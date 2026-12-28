@@ -560,6 +560,55 @@ class ProcessTests(unittest.TestCase):
             ("bound_reborrow", "runs a Command"), ("multi_deref", "runs a Command"),
         ])
 
+    def test_a_pattern_that_binds_a_built_command_alias_starts_a_process(self):
+        source = """\
+            use std::process::Command as C;
+            struct Ui;
+            impl Ui { fn new(_: C) -> Self { Ui } fn status(&self) {} }
+            fn wrap(_: C) -> Option<Ui> { None }
+            #[test] fn tuple() { let (mut c,) = (C::new("x"),); c.output().unwrap(); }
+            #[test] fn typed_tuple() { let (mut c, _n): (C, u8) = (C::new("x"), 1); c.output().unwrap(); }
+            #[test] fn array() { let [a, mut b] = [C::new("x"), C::new("y")]; b.status().unwrap(); }
+            #[test] fn bound_before() { let c = C::new("x"); let (n, mut d) = (1, c); d.status().unwrap(); }
+            #[test] fn arm() { match C::new("x") { mut c => c.output().unwrap() }; }
+            #[test] fn arm_of_two() { match (1, C::new("x").arg("y")) { (0, _) => {}, (_, c) => { c.status().unwrap(); } } }
+            #[test] fn if_let() { if let mut c = C::new("x") { c.output().unwrap(); } }
+            #[test] fn if_let_some() { if let Some(mut c) = Some(C::new("x")) { c.output().unwrap(); } }
+            #[test] fn while_let() { while let mut c = C::new("x") { c.output().unwrap(); break; } }
+            #[test] fn let_else() { let Some(mut c) = Some(C::new("x")) else { return }; c.output().unwrap(); }
+            #[test] fn for_in() { for mut c in [C::new("x")] { c.output().unwrap(); } }
+            #[test] fn for_in_vec() { for (i, mut c) in vec![(0, C::new("x"))] { c.output().unwrap(); } }
+            #[test] fn other_element() { let (c, ui) = (C::new("x"), Ui); ui.status(); }
+            #[test] fn argument() { if let Some(ui) = wrap(C::new("x")) { ui.status(); } }
+            #[test] fn argument_of_new() { for ui in [Ui::new(C::new("x"))] { ui.status(); } }
+            #[test] fn builds_only() { let (c, n) = (C::new("x"), 1); let _ = c.get_program(); }
+            #[test] fn shadowed() { let mut c = C::new("x"); c.arg("y"); let (c, n) = (Ui, 1); c.status(); }
+            #[test] fn after_the_loop() { let c = Ui; for c in [C::new("x")] { drop(c); } c.status(); }
+            """
+        self.assertEqual([name for name, _ in names(source)], [
+            "tuple", "typed_tuple", "array", "bound_before", "arm", "arm_of_two", "if_let", "if_let_some", "while_let",
+            "let_else", "for_in", "for_in_vec"])
+
+    def test_a_type_alias_of_command_starts_a_process(self):
+        source = """\
+            type Cmd = std::process::Command;
+            type r#Raw = tokio::process::Command;
+            fn run(command: &mut Cmd) { command.status().unwrap(); }
+            fn stage() -> Cmd { Cmd::new("x") }
+            #[test] fn direct() { Cmd::new("x").output().unwrap(); }
+            #[test] fn bound() { let mut c = Raw::new("x"); c.arg("y"); c.output(); }
+            #[test] fn helper() { run(&mut Cmd::new("x")); }
+            #[test] fn returned() { stage().output().unwrap(); }
+            #[test] fn builds_only() { let _ = Cmd::new("x"); }
+            #[test] fn inner() { type Cmd = Ui; Cmd::new("x").status(); }
+            mod ui {
+                type Cmd = crate::Ui;
+                #[test] fn unrelated() { Cmd::new("x").status(); }
+            }
+            """
+        self.assertEqual(names(source), [("direct", "runs a Command"), ("bound", "runs a Command"),
+                                         ("helper", "run -> runs a Command"), ("returned", "runs a Command")])
+
     def test_a_helper_called_through_a_self_or_super_path_is_named(self):
         source = """\
             fn helper() { std::process::Command::new("x").output().unwrap(); }
