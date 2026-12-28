@@ -603,7 +603,7 @@ fn copy_packs_with(
     std::fs::create_dir_all(to).map_err(err)?;
     for e in std::fs::read_dir(from).map_err(err)? {
         let e = e.map_err(err)?;
-        match crate::packs::detected_pack_path(&e.path(), validator) {
+        match crate::packs::copied_pack_path(&e.path(), validator) {
             Ok(Some(pack)) => copy(&pack, &to.join(e.file_name()), &mut Vec::new())?,
             Ok(None) => {}
             // The pack list leaves it out too, and it mustn't cost the world its other packs.
@@ -2817,6 +2817,28 @@ mod tests {
         std::fs::write(&list, "../outside\n").unwrap();
         let world = copied("relative", &DirectoryValidator::parse(&list)).unwrap();
         assert_eq!(names(&world), ["good"]);
+        // Behind an allowed link, too, every link has to be allowed: in its folder, and when it
+        // leads to another link.
+        let (shared, chain) = (root.path().join("shared"), root.path().join("shared-chain"));
+        for (pack, target) in [("inner", &shared), ("chained", &chain)] {
+            std::fs::create_dir_all(shared.join("deeper")).unwrap();
+            std::fs::create_dir_all(packs.join(pack)).unwrap();
+            symlink(target, packs.join(pack).join("data")).unwrap();
+        }
+        symlink(&outside, &chain).unwrap();
+        std::fs::write(&list, format!("{}\n", shared.display())).unwrap();
+        let validator = DirectoryValidator::parse(&list);
+        std::fs::remove_file(packs.join("relative")).unwrap();
+        let world = copied("clean", &validator).unwrap();
+        assert_eq!(names(&world), ["good", "inner"]);
+        symlink(outside.join("secret.txt"), shared.join("deeper/leaked")).unwrap();
+        let world = copied("behind", &validator).unwrap();
+        assert_eq!(names(&world), ["good"]);
+        std::fs::remove_file(shared.join("deeper/leaked")).unwrap();
+        // A circle behind one ends the check, and the copy refuses it.
+        symlink(&shared, shared.join("deeper/around")).unwrap();
+        assert!(copied("around", &validator).is_err());
+        std::fs::remove_file(shared.join("deeper/around")).unwrap();
         // Nor into a folder that the copy itself is in.
         let root = tempfile::tempdir().unwrap();
         let packs = root.path().join("packs");
