@@ -76,27 +76,105 @@ fn a_bucket_takes_the_water_in_the_gap_of_a_waterlogged_block() {
     }
 }
 
-/// `FlowingFluid.getShape`: the water in it is 8/9 tall, the whole block under more water.
+/// Forgets the shapes `FlowingFluid.getShape` kept, as a new game has none.
+fn forget_shapes(game: &Game<'_>) {
+    *game.res.motion().fluids.shapes.lock().unwrap() = Default::default();
+}
+
+/// Puts the player's eyes at `eye`.
+fn look_from(game: &mut Game<'_>, eye: [f64; 3], pitch: f32) {
+    stand(game, eye, pitch);
+    let height = game.aim().unwrap().0[1] - eye[1];
+    stand(game, [eye[0], eye[1] - height, eye[2]], pitch);
+}
+
+/// `FlowingFluid.getShape` keeps the shape of a fluid state's first query: 8/9 tall in the open,
+/// the whole block under more water, and from then on the same wherever the source is.
 #[test]
 #[ignore = "daily"]
-fn the_ray_passes_over_the_water_in_a_waterlogged_block() {
+fn the_water_in_a_waterlogged_block_keeps_the_height_of_its_first_query() {
+    // Its own resources: they hold the shapes.
     let mut resources = None;
     let mut game = game(&mut resources);
-    let (bars, behind) = ([8, 100, 9], [8, 100, 10]);
+    let (bars, above, behind) = ([8, 100, 9], [8, 101, 9], [8, 100, 10]);
     set(&mut game, bars, "minecraft:iron_bars", true);
     set(&mut game, behind, "minecraft:stone", false);
     // Level with the bars' cell, at `height` in it, looking south past the post.
-    let eyes = |game: &mut Game<'_>, height: f64| {
-        stand(game, [8.2, 100.0, 8.5], 0.0);
-        let eye = game.aim().unwrap().0[1];
-        stand(game, [8.2, 200.0 + height - eye, 8.5], 0.0);
+    let hit = |game: &mut Game<'_>, height: f64| {
+        look_from(game, [8.2, 100.0 + height, 8.5], 0.0);
+        game.bucket_hit().map(|h| h.pos)
     };
-    eyes(&mut game, 0.8);
-    assert_eq!(game.bucket_hit().map(|h| h.pos), Some(bars), "in the water");
-    eyes(&mut game, 0.95);
-    let hit = game.bucket_hit().map(|h| h.pos);
-    assert_eq!(hit, Some(behind), "over the water");
-    set(&mut game, [8, 101, 9], "minecraft:water", false);
-    let hit = game.bucket_hit().map(|h| h.pos);
-    assert_eq!(hit, Some(bars), "under more water");
+    forget_shapes(&game);
+    assert_eq!(hit(&mut game, 0.8), Some(bars), "in the water");
+    assert_eq!(hit(&mut game, 0.95), Some(behind), "over the water");
+    set(&mut game, above, "minecraft:water", false);
+    assert_eq!(hit(&mut game, 0.95), Some(behind), "8/9 is kept");
+    forget_shapes(&game);
+    assert_eq!(hit(&mut game, 0.95), Some(bars), "under more water first");
+    set(&mut game, above, "minecraft:air", false);
+    assert_eq!(hit(&mut game, 0.95), Some(bars), "the whole block is kept");
+}
+
+/// The bucket rays of tools/test_world_ray_parity.py: the block and face `bucket_hit` picks
+/// against the ones the actual `BlockGetter.clip` returned.
+#[test]
+#[ignore = "needs prepared resources and HORIZON_BUCKET_RAYS=INPUT,VANILLA"]
+fn bucket_rays_match_vanilla() {
+    let Some(spec) = std::env::var_os("HORIZON_BUCKET_RAYS") else {
+        return;
+    };
+    let spec = spec.to_string_lossy();
+    let (input, vanilla) = spec.split_once(',').expect("INPUT,VANILLA");
+    let input = std::fs::read_to_string(input).unwrap();
+    let vanilla = std::fs::read_to_string(vanilla).unwrap();
+    assert_eq!(input.lines().count(), vanilla.lines().count());
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let mut wrong = Vec::new();
+    for (case, expected) in input.lines().zip(vanilla.lines()) {
+        let case: serde_json::Value = serde_json::from_str(case).unwrap();
+        if case["fresh"].as_bool().unwrap() {
+            forget_shapes(&game);
+        }
+        let number = |v: &serde_json::Value| v.as_f64().unwrap();
+        let cells: Vec<([i32; 3], String, bool)> = case["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let pos = std::array::from_fn(|i| c[i].as_i64().unwrap() as i32);
+                let block = format!("minecraft:{}", c[3].as_str().unwrap());
+                (pos, block, c[4].as_bool().unwrap())
+            })
+            .collect();
+        for (pos, block, waterlogged) in &cells {
+            set(&mut game, *pos, block, *waterlogged);
+        }
+        let eye = std::array::from_fn(|i| number(&case["eye"][i]));
+        look_from(&mut game, eye, number(&case["pitch"]) as f32);
+        game.yaw = number(&case["yaw"]) as f32;
+        let hit = game.bucket_hit().map_or("miss".to_owned(), |h| {
+            let face = match h.face {
+                [0, -1, 0] => "down",
+                [0, 1, 0] => "up",
+                [0, 0, -1] => "north",
+                [0, 0, 1] => "south",
+                [-1, 0, 0] => "west",
+                _ => "east",
+            };
+            format!("{} {} {} {face}", h.pos[0], h.pos[1], h.pos[2])
+        });
+        if hit != expected {
+            wrong.push(format!("{}: {hit}, vanilla {expected}", case["name"]));
+        }
+        for (pos, ..) in &cells {
+            set(&mut game, *pos, "minecraft:air", false);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} differ:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }
