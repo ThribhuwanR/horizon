@@ -14,9 +14,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import yaml
+# CI's Python has no yaml of its own.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/ci/vendor/pyyaml-6.0.3.zip"))
+import yaml  # noqa: E402
 
-from tools import l10n_merge_guard
+from tools import l10n_merge_guard  # noqa: E402
 
 LANG = "crates/horizon-client/assets/horizon/lang"
 REVIEW = "tools/lang_review/game"
