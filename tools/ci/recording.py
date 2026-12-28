@@ -56,8 +56,9 @@ def download(url: str) -> bytes:
 def unpack(packed: bytes) -> bytes:
     unpacking = lzma.LZMADecompressor(memlimit=256 << 20)
     recording = unpacking.decompress(packed, max_length=MAX_RECORDING + 1)
-    if len(recording) > MAX_RECORDING or not unpacking.eof:
-        raise ValueError(f"the recording ends early or is larger than {MAX_RECORDING} bytes")
+    # What `pack` writes is one stream: anything after it would be lost here.
+    if len(recording) > MAX_RECORDING or not unpacking.eof or unpacking.unused_data:
+        raise ValueError(f"the recording isn't one whole stream of at most {MAX_RECORDING} bytes")
     return recording
 
 

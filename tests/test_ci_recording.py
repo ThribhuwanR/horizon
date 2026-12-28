@@ -59,6 +59,7 @@ class RecordingTests(unittest.TestCase):
     def test_a_missing_or_wrong_one_leaves_no_file_not_even_an_earlier_one(self):
         url, = self.assets
         good, entry, broken = self.assets[url], self.stored["linux"], b"no xz file"
+        two = good + good
         for name, asset, entry_now, how in (
                 ("none is stored", good, entry, {"system": "windows"}),
                 ("another Rust", good, entry, {"rust": "2.0.0"}),
@@ -66,6 +67,7 @@ class RecordingTests(unittest.TestCase):
                 ("a download that ends early", http.client.IncompleteRead(b"x"), entry, {}),
                 ("other content", good + b"x", entry, {}),
                 ("the named file, but no xz", broken, {**entry, "sha256": hashlib.sha256(broken).hexdigest()}, {}),
+                ("two streams in one file", two, {**entry, "sha256": hashlib.sha256(two).hexdigest()}, {}),
                 ("a missing key", good, {"rust": "1.99.1"}, {}),
                 ("a wrong date", good, {**entry, "made": "yesterday"}, {}),
                 ("a date to come", good, {**entry, "made": "2036-12-28"}, {}),
