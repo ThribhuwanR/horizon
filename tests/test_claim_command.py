@@ -1,6 +1,7 @@
 import io
 import json
 import subprocess
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -429,8 +430,10 @@ class WorkflowTests(unittest.TestCase):
     def test_every_command_waits_for_the_one_before_it(self):
         # A run reads the claims, then assigns. Two at once could both find an issue free, or both find room for one
         # more claim. `queue: max` keeps every waiting command; without it a third one would cancel the second.
-        text = (ROOT / ".github/workflows/claim-command.yml").read_text()
-        self.assertIn("    concurrency:\n      group: claim-command\n      queue: max\n", text)
+        with mock.patch("sys.path", [str(ROOT / "tools/ci/vendor/pyyaml-6.0.3.zip"), *sys.path]):
+            import yaml
+        workflow = yaml.safe_load((ROOT / ".github/workflows/claim-command.yml").read_text())
+        self.assertEqual(workflow["jobs"]["command"]["concurrency"], {"group": "claim-command", "queue": "max"})
 
 
 if __name__ == "__main__":
