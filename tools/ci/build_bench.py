@@ -306,6 +306,9 @@ cfg = json.loads(Path(sys.argv[1]).read_text())
 BOX = Path.home() / "bb" / cfg["run_id"]
 BOX.mkdir(parents=True, exist_ok=True)
 JSONL = BOX / "results.jsonl"
+# setup_command waits for this: it runs, with its output open.
+print("runner started", flush=True)
+(BOX / "started").touch()
 HOME = Path.home()
 SYNC = Path(sys.argv[2]) if len(sys.argv) > 2 else Path.cwd()
 
@@ -532,6 +535,10 @@ finally:
 '''
 
 
+# How long the box's shell waits for the runner to say that it started, in seconds.
+LAUNCH_WAIT = 20
+
+
 def setup_command(run_id: str, config: dict, sync_dir: str = None) -> str:
     """One short blacksmith call: write runner+config, launch detached.
 
@@ -556,14 +563,22 @@ def setup_command(run_id: str, config: dict, sync_dir: str = None) -> str:
             "for d in \"$HOME\"/_work/*/*; do "
             "if [ -f \"$d/Cargo.toml\" ]; then BB_SYNC=$d; break; fi; done; fi; "
         )
-    # One chain: BB_LAUNCHED only follows when every step before it worked.
+    # One chain: BB_LAUNCHED only follows when every step before it worked. A background job counts as started once it
+    # is forked, whatever becomes of it, so the runner itself says that it runs. Without that word the wait ends as
+    # soon as the job is gone (with a second's grace: setsid may fork), or after LAUNCH_WAIT seconds.
     return (
         f"mkdir -p {remote} && "
         f"cat > {remote}/runner.py <<'BBEOF' &&\n{RUNNER_SRC.rstrip()}\nBBEOF\n"
         f"cat > {remote}/config.json <<'BBEOF2' &&\n{payload}\nBBEOF2\n"
-        f"{{ {resolve}cd $HOME; }} && command -v python3 >/dev/null && "
+        f"{{ {resolve}cd $HOME; }} && command -v setsid >/dev/null && command -v nohup >/dev/null && "
+        f"command -v python3 >/dev/null && rm -f {remote}/started && "
         f"{{ setsid nohup python3 {remote}/runner.py {remote}/config.json \"$BB_SYNC\" "
-        f"</dev/null >{remote}/runner.log 2>&1 & }} && echo BB_LAUNCHED"
+        f"</dev/null >{remote}/runner.log 2>&1 & }} && BB_PID=$! && "
+        f"{{ BB_TRIES=0; until [ -e {remote}/started ] || [ $BB_TRIES -ge {LAUNCH_WAIT * 10} ]; do "
+        f"sleep 0.1; BB_TRIES=$((BB_TRIES + 1)); "
+        f"kill -0 $BB_PID 2>/dev/null || {{ sleep 1; break; }}; done; "
+        f"if [ -e {remote}/started ]; then echo BB_LAUNCHED; else kill $BB_PID 2>/dev/null; "
+        f"echo 'the runner did not start:' >&2; tail -c 2000 {remote}/runner.log >&2; false; fi; }}"
     )
 
 

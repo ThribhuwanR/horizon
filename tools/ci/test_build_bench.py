@@ -282,7 +282,8 @@ class SetupCommandTest(unittest.TestCase):
             home = Path(folder)
             (home / "bin").mkdir()
             python = home / "bin/python3"
-            python.write_text('#!/bin/sh\necho "$@" > "$HOME/started.tmp" && mv "$HOME/started.tmp" "$HOME/started"\n')
+            starts = '#!/bin/sh\necho "$@" > "$HOME/started" && touch "${1%/*}/started"\n'
+            python.write_text(starts)
             python.chmod(0o755)
 
             def launch():
@@ -300,13 +301,48 @@ class SetupCommandTest(unittest.TestCase):
             self.assertNotIn("BB_LAUNCHED", launch().stdout)
             self.assertFalse((home / "started").exists())
             (home / "bb/run-1/config.json").rmdir()
+            # No output to open, or a runner that ends before it says anything: refused at once, not after the wait.
+            (home / "bb/run-1/runner.log").mkdir()
+            for script in (starts, "#!/bin/sh\necho broken >&2\nexit 1\n"):
+                python.write_text(script)
+                begun = time.monotonic()
+                refused = launch()
+                self.assertLess(time.monotonic() - begun, build_bench.LAUNCH_WAIT / 2)
+                self.assertNotIn("BB_LAUNCHED", refused.stdout)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("the runner did not start", refused.stderr)
+                self.assertFalse((home / "started").exists())
+                if (home / "bb/run-1/runner.log").is_dir():
+                    (home / "bb/run-1/runner.log").rmdir()
+            self.assertIn("broken", refused.stderr)
+            # One that hangs before it says so is given up on after the wait, and stopped.
+            python.write_text('#!/bin/sh\necho $$ > "$HOME/pid"\nexec sleep 60\n')
+            with mock.patch.object(build_bench, "LAUNCH_WAIT", 1):
+                self.assertNotIn("BB_LAUNCHED", launch().stdout)
+            with self.assertRaises(ProcessLookupError):
+                for _ in range(100):
+                    os.kill(int((home / "pid").read_text()), 0)
+                    time.sleep(0.05)
+            python.write_text(starts)
             self.assertEqual(launch().stdout.strip(), "BB_LAUNCHED")
-            deadline = time.monotonic() + 20
-            while not (home / "started").exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
             self.assertIn("runner.py", (home / "started").read_text())
             self.assertEqual((home / "bb/run-1/runner.py").read_text(), RUNNER_SRC.rstrip() + "\n")
             self.assertEqual(json.loads((home / "bb/run-1/config.json").read_text()), {"run_id": "run-1"})
+
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("setsid"), "runs the box's own shell line")
+    def test_the_real_runner_confirms_its_own_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            launched = subprocess.run([shutil.which("bash"), "-c", setup_command("run-1", {"run_id": "run-1"})],
+                                      cwd=folder, env={**os.environ, "HOME": folder}, capture_output=True, text=True,
+                                      timeout=60)
+            self.assertEqual(launched.stdout.strip(), "BB_LAUNCHED", launched.stderr)
+            # There is no checkout here, so it ends by itself; the folder goes only after that.
+            deadline = time.monotonic() + 20
+            while not (Path(folder) / "bb/run-1/done").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertIn("runner started", (Path(folder) / "bb/run-1/runner.log").read_text())
+            self.assertIn("not the synced checkout", (Path(folder) / "bb/run-1/results.jsonl").read_text())
 
 
 class RunnerBehaviourTest(unittest.TestCase):
