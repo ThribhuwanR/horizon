@@ -293,8 +293,9 @@ impl Zip {
         };
         Ok(bytes)
     }
-    /// The first `max` bytes of `from`, each piece taken from the budget as it comes: an archive
-    /// past its budget stops here, however many entries it lists.
+    /// The first `max` bytes of `from`, each piece taken from the budget as it comes. A piece is at
+    /// most one byte more than the budget has left, and the one that passes it uses up the rest:
+    /// after that a read inflates one byte, however many entries the archive lists.
     fn read_pieces(
         &self,
         mut from: impl Read,
@@ -303,9 +304,10 @@ impl Zip {
         failed: impl Fn(io::Error) -> io::Error,
     ) -> io::Result<()> {
         loop {
-            let piece = PIECE.min(max - bytes.len() as u64);
+            let left = self.budget.load(Ordering::Relaxed);
+            let piece = (PIECE.min(max - bytes.len() as u64)).min(left.saturating_add(1));
             let n = (from.by_ref().take(piece).read_to_end(bytes)).map_err(&failed)? as u64;
-            take(&self.budget, n)?;
+            take(&self.budget, n).inspect_err(|_| self.budget.store(0, Ordering::Relaxed))?;
             if n < piece || piece == 0 {
                 return Ok(());
             }
@@ -807,8 +809,13 @@ mod tests {
             // The rest holds fewer pieces than the entry: they are inflated, then it stops.
             let kind = |name| zip.read(name).unwrap_err().kind();
             assert_eq!(kind("large"), io::ErrorKind::FileTooLarge);
-            assert!(left() < PIECE);
+            assert_eq!(left(), 0);
             assert_eq!(kind("large"), io::ErrorKind::FileTooLarge);
+            // Past the budget a read takes one byte from its entry, not a piece.
+            let mut from = io::Cursor::new(&large);
+            let read = zip.read_pieces(&mut from, total, &mut Vec::new(), |e| e);
+            assert_eq!(read.unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+            assert_eq!(from.position(), 1);
         }
     }
 
