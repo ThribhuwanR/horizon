@@ -407,5 +407,19 @@ mod tests {
         run(&["list", &head]).unwrap();
         let error = run(&["check", &base, &head, "--files", &files]).unwrap_err();
         assert_eq!(error, "1 file(s) failed their check");
+        // Once it is there, the check passes, so no other folder was looked in.
+        let file = std::fs::File::create(dir.path().join("files").join("1".repeat(64))).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file(
+                "horizon-modpack.toml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        writer
+            .write_all(b"format = 1\nid = \"cozy\"\nname = \"Cozy\"\nversion = \"1.0.0\"\ngame = \"26.4.1\"\n")
+            .unwrap();
+        writer.finish().unwrap();
+        run(&["check", &base, &head, "--files", &files]).unwrap();
     }
 }
