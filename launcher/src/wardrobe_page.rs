@@ -365,11 +365,14 @@ fn title_case(id: &str) -> String {
 /// to be sent still waits. `saved` is the trip's own, without what was changed meanwhile: that is
 /// no answer, and with an older one the game could take a later switch for done already.
 fn confirm_to_the_game(uuid: &str, saved: &Saved) {
+    let Some(me) = &saved.me else {
+        return;
+    };
     let waits = |c: &Change| matches!(c, Change::Visible(_));
-    if let Some(me) = &saved.me
-        && !saved.pending.iter().any(waits)
-        && let Err(e) = prefs::set_confirmed(&backend::game_home(), uuid, me.visible)
-    {
+    if saved.pending.iter().any(waits) {
+        return;
+    }
+    if let Err(e) = prefs::set_confirmed(&backend::game_home(), uuid, me.visible) {
         eprintln!("Horizon: the cosmetics confirmation is not saved: {e}");
     }
 }
