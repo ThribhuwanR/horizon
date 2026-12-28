@@ -1,7 +1,7 @@
 use crate::{
     block_entity_render::{
         AnimKind, BlockAnim, BlockEntityRenderer, BlockEntityShapes, CacheOptions, ChestPart,
-        FlagQuads, Kind, ModelPart, Paint, SHULKER_FACINGS, SIGN_TEXT_KEEP, Scene,
+        FlagQuads, Kind, ModelPart, Paint, SHULKER_FACINGS, SIGN_TEXT_KEEP, Scene, SceneDefaults,
         StaticSectionRevision, classify, collect_part_quads, diffuse_lights, draw_part,
         emit_flag_layer, is_baked_lights, vertex_light,
     },
@@ -12,50 +12,13 @@ use crate::{
     signs::{SignData, SignText},
     world::World,
 };
-use glam::{DVec3, Mat4, Quat, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 use horizon_world::registry::BlockStateId;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-
-#[derive(Default)]
-struct SceneDefaults {
-    emissive: horizon_optifine::emissive::Emissive,
-    translucent_sprites: HashSet<String>,
-}
-
-impl SceneDefaults {
-    fn scene<'a>(&'a self, world: &'a World, sprites: &'a HashMap<String, Rect>) -> Scene<'a> {
-        Scene {
-            camera: DVec3::new(2.25, 64.5, -3.75),
-            spyglass_outline: false,
-            orientation: Quat::IDENTITY,
-            anim: &|_, _| BlockAnim::default(),
-            texts: None,
-            partial: 1.0,
-            game_time: 0,
-            max_y: 320,
-            world,
-            sprites,
-            emissive: &self.emissive,
-            translucent_sprites: &self.translucent_sprites,
-            atlas_revision: 1,
-            nether: false,
-            lid: &|_| 0.0,
-            sign: &|_| None,
-            sign_revision: None,
-            banner: &|_, _| {},
-            skull: &|_| None,
-            glyph: &|_| Glyph::default(),
-            glyphs: (0, 0),
-            font: None,
-            dynamic_visible: None,
-            simple_from: 0,
-        }
-    }
-}
 
 fn unit_pose() -> [f32; 9] {
     [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
@@ -2215,31 +2178,15 @@ fn sign_text_revision_skips_recomparison_and_invalidates_on_edit_and_pack_reload
     // and bumping `rev` or passing `None` immediately re-compares.
     let pos = [10, 64, 10];
     let (a_fn, b_fn) = (|_: [i32; 3]| Some(&sign_a), |_: [i32; 3]| Some(&sign_b));
+    let scene_defaults = SceneDefaults::default();
     let mut direct_scene = Scene {
         camera: DVec3::new(10.5, 64.5, 13.0),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &|_, _| BlockAnim::default(),
-        texts: None,
         partial: 0.0,
         game_time: 10,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
         sign: &a_fn,
         sign_revision: Some(777),
-        banner: &|_, _| {},
-        skull: &|_| None,
         glyph: &glyph,
-        glyphs: (0, 0),
-        font: None,
-        dynamic_visible: None,
-        simple_from: 0,
+        ..scene_defaults.scene(&world, &sprites)
     };
     let mut out_a = Vec::new();
     renderer.render(&direct_scene, [(pos, 0u32)].iter(), &mut out_a);
@@ -2636,4 +2583,86 @@ fn kept_heads_drop_unused_meshes_and_removed_heads() {
     let (_, gone) = kept(3, false);
     assert!(gone.sections.is_empty());
     assert!(gone.corners.is_empty());
+}
+
+#[test]
+fn kept_lectern_books_follow_the_block_before_remeshing() {
+    use crate::block_entity_render::{SkullCandidates, SkullWorld};
+    let renderer = renderer_with_shapes(
+        HashMap::from([("book", part(0.0))]),
+        vec![
+            Kind::Lectern { y_rot: 0.0 },
+            Kind::Lectern { y_rot: 90.0 },
+            Kind::EnchantingTable,
+        ],
+        HashMap::new(),
+    );
+    let world = World::new(BlockStateId(0), 1);
+    let sprites = sprites("entity/enchantment/enchanting_table_book");
+    let defaults = SceneDefaults::default();
+    let mut scene = defaults.scene(&world, &sprites);
+    scene.camera = DVec3::new(2.25, 78.5, 1.75);
+    let books = [
+        ([1, 79, 2], 0),
+        ([2, 79, 2], 0),
+        ([3, 79, 2], 1),
+        ([4, 79, 2], 2),
+    ];
+    let present = Cell::new(true);
+    let live = |pos, _| pos != books[0].0 || present.get();
+    let kept = |mesh| {
+        let world = SkullWorld {
+            data_revision: 1,
+            live: &live,
+            profile: &|_| panic!("only heads need a profile"),
+            profiles_every_frame: false,
+        };
+        renderer.still_skulls(
+            &scene,
+            &world,
+            [SkullCandidates {
+                section: [0, 4, 0],
+                blocks: &books,
+                revision: StaticSectionRevision {
+                    mesh,
+                    block_entities: 1,
+                },
+                in_view: true,
+            }]
+            .into_iter(),
+        )
+    };
+    let (rest, first) = kept(1);
+    assert_eq!(&*rest[0], &[books[3]]);
+    let section = &first.sections[0];
+    assert_eq!(section.instances.len(), 3);
+    assert_eq!(section.instances[0].mesh, section.instances[1].mesh);
+    assert_ne!(section.instances[0].mesh, section.instances[2].mesh);
+    // Reconstruct the kept draw at the camera, including both facings.
+    let mut vertices = Vec::new();
+    for instance in &*section.instances {
+        let origin = (DVec3::from(instance.block.map(f64::from)) - scene.camera).as_vec3();
+        let start = instance.mesh as usize;
+        for words in &first.corners[start..start + section.runs[0].vertices as usize] {
+            let mut vertex = *bytemuck::from_bytes::<Vertex>(bytemuck::cast_slice(&words[..11]));
+            vertex.pos = (Vec3::from(vertex.pos) + origin).to_array();
+            vertex.light = instance.light;
+            vertices.push(vertex);
+        }
+    }
+    assert_same_vertices(&vertices, &render_direct(&renderer, &scene, &books[..3]));
+    let (_, same) = kept(1);
+    assert_eq!(same.sections[0].revision, section.revision);
+    // Taking a book changes the block state without a new skull or sign revision.
+    present.set(false);
+    let (rest, fewer) = kept(1);
+    assert_eq!(&*rest[0], &[books[0], books[3]]);
+    assert_eq!(fewer.sections[0].instances.len(), 2);
+    assert_eq!(fewer.sections[0].instances[0].block, books[1].0);
+    present.set(true);
+    let (rest, _) = kept(1);
+    assert!(rest[0].contains(&books[0]));
+    let (_, relit) = kept(2);
+    assert_eq!(relit.sections[0].instances.len(), 3);
+    assert_ne!(relit.sections[0].revision, fewer.sections[0].revision);
 }
