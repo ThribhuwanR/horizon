@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -306,11 +307,40 @@ class OwnRunnerTests(unittest.TestCase):
             for event, payload, code in cases:
                 with self.subTest(event=event, payload=payload):
                     (home / "event.json").write_text(json.dumps(payload))
-                    ran = subprocess.run([str(hook)], capture_output=True, text=True, timeout=30, env={
+                    # A session of its own: the hook kills a Runner.Worker above it, which on CI is this job's.
+                    ran = subprocess.run([str(hook)], capture_output=True, text=True, timeout=30,
+                                         start_new_session=True, env={
                         **settings, "HOME": str(home), "PATH": "/usr/bin:/bin", "GITHUB_REPOSITORY": repo,
                         "GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(home / "event.json")})
                     self.assertEqual(ran.returncode, code, ran.stdout + ran.stderr)
                     self.assertEqual("never runs on this self-hosted runner" in ran.stdout, code == 1)
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("bash") and shutil.which("jq"), "/proc and the hook's jq")
+    def test_a_refused_job_runs_no_always_step(self):
+        """A stand-in named Runner.Worker runs the hook, then an `if: always()` step whatever the hook returned."""
+        worker = ("import ctypes, pathlib, subprocess, sys\n"
+                  "ctypes.CDLL(None).prctl(15, b'Runner.Worker', 0, 0, 0)\n"  # PR_SET_NAME
+                  "subprocess.run(['bash', sys.argv[1]])\n"
+                  "pathlib.Path(sys.argv[2]).touch()\n")
+        repo = "horizon-rust/horizon"
+        own, fork = ({"pull_request": {"head": {"repo": {"full_name": name}}}} for name in (repo, "someone/horizon"))
+        cases = [("pull_request", own, True), ("pull_request", fork, False), ("pull_request_review", fork, False),
+                 ("merge_group", {"merge_group": {"head_ref": "refs/heads/other"}}, False)]
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            hook, event_file, marker = home / "job-started.sh", home / "event.json", home / "always"
+            hook.write_text(subprocess.run(["bash", str(ROOT / "tools/ci/checks-runners.sh"), "job-started"],
+                                           capture_output=True, text=True, check=True).stdout)
+            for event, payload, runs in cases:
+                with self.subTest(event=event, payload=payload):
+                    marker.unlink(missing_ok=True)
+                    event_file.write_text(json.dumps(payload))
+                    ran = subprocess.run([sys.executable, "-c", worker, str(hook), str(marker)], capture_output=True,
+                                         text=True, timeout=30, start_new_session=True, env={
+                                             "PATH": os.environ["PATH"], "GITHUB_REPOSITORY": repo,
+                                             "GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(event_file)})
+                    self.assertEqual(ran.returncode, 0 if runs else -signal.SIGKILL, ran.stdout + ran.stderr)
+                    self.assertEqual(marker.exists(), runs)
 
 
 class HostedParityTests(unittest.TestCase):
