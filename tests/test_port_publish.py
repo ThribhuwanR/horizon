@@ -88,6 +88,32 @@ class PublishTests(unittest.TestCase):
                          f"Notes from a contributor.\n{publish.START}\nnew\n{publish.END}\nMore notes.")
         self.assertEqual(publish.merged("no markers", "generated"), "generated")
 
+    def test_a_marker_that_people_quote_is_not_a_boundary(self):
+        start, end = publish.START, publish.END
+        new, old = f"{start}\nnew\n{end}", f"{start}\nold\n{end}"
+        for name, existing, expected in [
+            ("end quoted above", f"keep `{end}` below\n{old}\ntail", f"keep `{end}` below\n{new}\ntail"),
+            ("start quoted above", f"see `{start}`: IMPORTANT NOTES\n{old}\ntail",
+             f"see `{start}`: IMPORTANT NOTES\n{new}\ntail"),
+            ("both quoted above", f"between {start} and {end}\n{old}\ntail",
+             f"between {start} and {end}\n{new}\ntail"),
+            ("both quoted below", f"{old}\nbetween {start} and {end}", f"{new}\nbetween {start} and {end}"),
+            ("a line of its own", f"{end}\nnotes\n{start}\nmore\n{old}\ntail",
+             f"{end}\nnotes\n{start}\nmore\n{new}\ntail"),
+            ("text on the marker's line", f"intro {start} NOTES {start}\nold\n{end} tail",
+             f"intro {start} NOTES {new} tail"),
+            ("edited on GitHub's page", f"notes\r\n{start}\r\nold\r\n{end}\r\ntail", f"notes\r\n{new}\r\ntail"),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(publish.merged(existing, new + "\n"), expected)
+                self.assertEqual(publish.merged(expected, new), expected)  # publishing again changes nothing
+
+    def test_markers_in_the_wrong_order_keep_all_text(self):
+        start, end = publish.START, publish.END
+        new = f"{start}\nnew\n{end}"
+        existing = f"a\n{end}\nb\n{start}\nc"
+        self.assertEqual(publish.merged(existing, new), f"a\n{end}\nb\n{new}\nc")
+
     def test_plan_creates_updates_and_tracks(self):
         name = "[26.4] Protocol: packets play/clientbound +1 -0 ~3"
         actions = publish.plan(REPORT, DIFF, Path("/tmp/d"), {name: (12, "old body")})

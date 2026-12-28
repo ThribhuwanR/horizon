@@ -149,17 +149,31 @@ def assert_no_code(text):
             raise ValueError(f"Refusing to publish a line that reads like source code: {line[:120]!r}")
 
 
+def generated_part(text):
+    """Where the generated part of an issue's body starts and ends, markers included; None without one.
+
+    `body` writes each marker on a line of its own, so markers that are alone on their line come first: people quote
+    the others. The part is the first end marker with a start marker before it, and the last such start."""
+    for form in (r"^{}(?=[ \t]*\r?$)", "{}"):
+        start = None
+        for marker in re.finditer("|".join(form.format(re.escape(m)) for m in (START, END)), text, re.M):
+            if marker[0] == START:
+                start = marker.start()
+            elif start is not None:
+                return start, marker.end()
+    return None
+
+
 def merged(existing, generated):
     """An issue's body with its generated part replaced, the rest kept.
 
-    A manual edit can remove one of the markers. Without both boundaries, no existing text can
-    safely be identified as generated: replace only the remaining marker and keep all other text.
+    A manual edit can remove one of the markers or change their order. Without both boundaries, no existing text can
+    safely be identified as generated: replace only one marker, the start if it is there, and keep all other text.
     """
-    if existing and START in existing and END in existing:
-        head, rest = existing.split(START, 1)
-        return head + generated.strip() + rest.split(END, 1)[1]
     if not existing or (START not in existing and END not in existing):
         return generated
+    if part := generated_part(existing):
+        return existing[:part[0]] + generated.strip() + existing[part[1]:]
     marker = START if START in existing else END
     return existing.replace(marker, generated.strip(), 1)
 
