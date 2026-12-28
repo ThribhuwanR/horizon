@@ -269,6 +269,49 @@ class OwnRunnerTests(unittest.TestCase):
         self.assertIn('.pull_request.head.repo.full_name // "unknown"', script)
         self.assertIn('if [ "$head" != "${GITHUB_REPOSITORY:-}" ]', script)  # refuses unless HORIZON_RUNNER_POOL=checks
 
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("bash") and shutil.which("jq")
+                         and not Path("/run/current-system/sw").is_dir(), "linux-runner.sh's apt path and the hook's jq")
+    def test_the_game_runner_refuses_forks_itself(self):
+        """linux-runner.sh install, on a machine whose system commands are stand-ins, then its hook on each event."""
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            stubs, runner = home / "stubs", home / ".actions-runners/horizon"
+            stubs.mkdir()
+            for name in ("systemctl", "loginctl", "dpkg-query", "sudo", "pgrep", "python3.13", "vscreen"):
+                (stubs / name).write_text(f"#!/bin/sh\n{'exit 1' if name == 'pgrep' else 'exit 0'}\n")
+            # The installed JDK's folder, found by name.
+            (stubs / "ls").write_text("#!/bin/sh\necho /usr/lib/jvm/java-stub\n")
+            for stub in stubs.iterdir():
+                stub.chmod(0o755)
+            (home / "shared/minecraft").mkdir(parents=True)
+            runner.mkdir(parents=True)
+            (runner / ".runner").write_text("{}")  # registered already: nothing is downloaded and GitHub is not asked
+            env = {"HOME": str(home), "USER": "runner", "PATH": f"{stubs}:/usr/bin:/bin",
+                   "HORIZON_SHARED_SOURCE": str(home / "shared")}
+            result = subprocess.run(["bash", str(ROOT / "tools/ci/linux-runner.sh"), "install"], env=env,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            settings = dict(line.split("=", 1) for line in (runner / ".env").read_text().splitlines())
+            self.assertNotIn("HORIZON_RUNNER_POOL", settings)
+            hook = Path(settings["ACTIONS_RUNNER_HOOK_JOB_STARTED"])
+            self.assertTrue(os.access(hook, os.X_OK))
+            self.assertTrue((hook.parent / "git-slim.sh").is_file())  # the hook runs the one beside it
+
+            repo = "horizon-rust/horizon"
+            own, fork = ({"pull_request": {"head": {"repo": {"full_name": name}}}} for name in (repo, "someone/horizon"))
+            cases = [("pull_request", own, 0), ("pull_request", fork, 1), ("pull_request_review", fork, 1),
+                     ("pull_request", {"pull_request": {"head": {"repo": None}}}, 1),  # the fork was deleted
+                     ("workflow_dispatch", {}, 0), ("push", {}, 0),
+                     ("merge_group", {"merge_group": {"head_ref": "refs/heads/gh-readonly-queue/main/pr-1"}}, 0)]
+            for event, payload, code in cases:
+                with self.subTest(event=event, payload=payload):
+                    (home / "event.json").write_text(json.dumps(payload))
+                    ran = subprocess.run([str(hook)], capture_output=True, text=True, timeout=30, env={
+                        **settings, "HOME": str(home), "PATH": "/usr/bin:/bin", "GITHUB_REPOSITORY": repo,
+                        "GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(home / "event.json")})
+                    self.assertEqual(ran.returncode, code, ran.stdout + ran.stderr)
+                    self.assertEqual("never runs on this self-hosted runner" in ran.stdout, code == 1)
+
 
 class HostedParityTests(unittest.TestCase):
     """parity-hosted.yml fetches the maintainers' encrypted vanilla data onto Blacksmith's runners. The secrets reach
