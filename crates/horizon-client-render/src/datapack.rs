@@ -563,7 +563,9 @@ pub fn write_selection(
 /// priority first (`WorldOpenFlows.recreateWorldData` keeps the world's `DataConfiguration`).
 /// The built-in pack is selected unless the world turned it off.
 pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>, Vec<String>) {
-    let packs = discover(world);
+    // Vanilla doesn't open a world with a link in it to recreate it either.
+    let linked = world.join("datapacks").is_symlink();
+    let packs = if linked { Vec::new() } else { discover(world) };
     // No flags here: the recreated world keeps the original's
     // `enabled_features`, and the flag-aware load re-adds the feature packs
     // it asks for (`for_recreate`'s selection only seeds the new world's
@@ -597,15 +599,26 @@ fn copy_packs_with(
     validator: &crate::packs::DirectoryValidator,
 ) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{} -> {}: {e}", from.display(), to.display());
-    if std::fs::symlink_metadata(to).is_ok_and(|to| to.is_symlink()) {
-        return Err(format!("{} is a link to another place", to.display()));
-    }
+    not_a_link(to)?;
     std::fs::create_dir_all(to).map_err(err)?;
     for e in std::fs::read_dir(from).map_err(err)? {
         let e = e.map_err(err)?;
-        if let Some(pack) = crate::packs::detected_pack_path(&e.path(), validator).map_err(err)? {
-            copy(&pack, &to.join(e.file_name()), &mut Vec::new())?;
+        match crate::packs::detected_pack_path(&e.path(), validator) {
+            Ok(Some(pack)) => copy(&pack, &to.join(e.file_name()), &mut Vec::new())?,
+            Ok(None) => {}
+            // The pack list leaves it out too, and it mustn't cost the world its other packs.
+            Err(err) => log::warn!(
+                "Failed to read properties of '{}', ignoring: {err}",
+                e.path().display()
+            ),
         }
+    }
+    Ok(())
+}
+/// The copy never writes through a link that is already in the world.
+fn not_a_link(to: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(to).is_ok_and(|to| to.is_symlink()) {
+        return Err(format!("{} is a link to another place", to.display()));
     }
     Ok(())
 }
@@ -614,6 +627,7 @@ fn copy_packs_with(
 fn copy(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> Result<(), String> {
     let fail = |e: &dyn std::fmt::Display| format!("{} -> {}: {e}", from.display(), to.display());
     let err = |e: std::io::Error| fail(&e);
+    not_a_link(to)?;
     let kind = std::fs::metadata(from).map_err(err)?;
     if kind.is_file() {
         return std::fs::copy(from, to).map(drop).map_err(err);
@@ -2786,6 +2800,23 @@ mod tests {
         symlink(&outside, root.path().join("linked")).unwrap();
         assert!(copied("linked", &none).is_err());
         assert_eq!(names(&outside), ["secret.txt"]);
+        // Nor read through when that world is recreated.
+        std::fs::create_dir_all(root.path().join("saved")).unwrap();
+        symlink(&packs, root.path().join("saved/datapacks")).unwrap();
+        assert_eq!(for_recreate(&root.path().join("saved"), None).0, None);
+        // Nor through a link deeper in the world.
+        for (world, at) in [("folder", "good"), ("file", "good/pack.mcmeta")] {
+            let at = root.path().join(world).join(at);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            symlink(outside.join("made"), &at).unwrap();
+            assert!(copied(world, &none).is_err());
+        }
+        assert_eq!(names(&outside), ["secret.txt"]);
+        // An allowed link that leads nowhere is left out, as in the pack list, and the rest copied.
+        symlink("../outside/gone", packs.join("relative")).unwrap();
+        std::fs::write(&list, "../outside\n").unwrap();
+        let world = copied("relative", &DirectoryValidator::parse(&list)).unwrap();
+        assert_eq!(names(&world), ["good"]);
         // Nor into a folder that the copy itself is in.
         let root = tempfile::tempdir().unwrap();
         let packs = root.path().join("packs");
