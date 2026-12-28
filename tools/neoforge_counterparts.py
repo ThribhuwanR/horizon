@@ -36,6 +36,19 @@ def raw_string_end(text, i):
     return k + len(close)
 
 
+def string_value(text, i):
+    """The ordinary or raw string literal at `i` as (its value, the index just past it), or None if there is none."""
+    if text[i] == '"':
+        end = string_end(text, i)
+        return re.sub(r'\\(["\\])', r"\1", text[i + 1:end - 1]), end
+    if text[i] == "r":
+        end = raw_string_end(text, i)
+        if end is not None:
+            hashes = text.index('"', i) - i - 1
+            return text[i + hashes + 2:end - hashes - 1], end
+    return None
+
+
 def comment_end(text, i):
     """The index just past the `//` or `/* ... */` comment at `i`, or None if it is not a comment."""
     if text.startswith("//", i):
@@ -152,6 +165,27 @@ def hook_spans(text):
         i += 1
 
 
+def string_keys(attr):
+    """The attribute's `key = "..."` and `key = ["...", ...]` arguments, as {key: [values]}."""
+    found = {}
+    name = None
+    i = 0
+    while i < len(attr):
+        literal = string_value(attr, i)
+        if literal is not None:
+            value, i = literal
+            found.setdefault(name, []).append(value)
+            continue
+        word = re.compile(r"(\w+)(\s*=)?").match(attr, i)
+        if word is None:
+            i += 1
+            continue
+        if word[2]:
+            name = word[1]
+        i = word.end()
+    return found
+
+
 def hooks(root):
     rows = []
     for path in sorted((root / "crates/horizon-mod-vocab/src/hooks").glob("*.rs")):
@@ -159,21 +193,11 @@ def hooks(root):
             continue
         text = path.read_text(encoding="utf8")
         for start, end in hook_spans(text):
-            attr = without_comments(text[start + len("#[hook("):end - 2])
+            keys = string_keys(without_comments(text[start + len("#[hook("):end - 2]))
             j = skip_trivia(text, end)
             name = re.match(r"fn\s+(\w+)", text[j:])
-
-            def key(k):
-                v = re.search(k + r'\s*=\s*"([^"]*)"', attr)
-                return v.group(1) if v else None
-
-            neo = key("neoforge")
-            if neo is None:
-                lst = re.search(r"neoforge\s*=\s*\[(.*?)\]", attr, re.S)
-                if lst:
-                    neo = ", ".join(re.findall(r'"([^"]*)"', lst.group(1)))
             if name:
-                rows.append((name.group(1), key("side") or "", neo))
+                rows.append((name.group(1), ", ".join(keys.get("side", [])), ", ".join(keys.get("neoforge", []))))
     return sorted(rows)
 
 
