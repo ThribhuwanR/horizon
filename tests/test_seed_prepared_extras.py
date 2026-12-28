@@ -116,6 +116,21 @@ class SeedPreparedExtrasTest(unittest.TestCase):
                     seed(source, target)
                 self.assertTrue((target / REL).is_dir())
 
+    def test_a_refusal_copies_nothing(self):
+        """The extras beside a refused one are not copied, whichever the walk meets first."""
+        extras = (REL, "asset-index.json", "assets/minecraft/sounds/s.ogg")
+        for refused in extras:
+            with self.subTest(refused=refused), tempfile.TemporaryDirectory() as scratch:
+                _, source, target = self._tree(scratch, with_target_file=None)
+                for extra in extras:
+                    (source / extra).parent.mkdir(parents=True, exist_ok=True)
+                    (source / extra).write_bytes(b"NEW")
+                (target / refused).mkdir(parents=True)
+                before = sorted(target.rglob("*"))
+                with self.assertRaisesRegex(ValueError, "no regular file"):
+                    seed(source, target)
+                self.assertEqual(sorted(target.rglob("*")), before)
+
     def test_regular_destination_is_seeded_unchanged(self):
         """Normal copies still work: a missing launcher extra is created as before."""
         with tempfile.TemporaryDirectory() as scratch:
