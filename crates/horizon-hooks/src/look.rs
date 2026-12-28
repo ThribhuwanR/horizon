@@ -77,7 +77,7 @@ impl Look {
                 // The first and the last day a clock can have don't fit whole: a day of the same
                 // moon stands in for them.
                 let day = match day {
-                    _ if day <= i64::MIN / 24000 => day + 8,
+                    _ if day < i64::MIN / 24000 => day + 8,
                     _ if day >= i64::MAX / 24000 => day - 8,
                     _ => day,
                 };
@@ -306,6 +306,9 @@ mod tests {
         assert_eq!(look.day_time(world), 9 * 24000 + 18000);
         look.time_of_day = Some(6000);
         assert_eq!(look.day_time(-100), -24000 + 6000);
+        // The first day that fits whole stays the same day.
+        let first = i64::MIN / 24000 * 24000;
+        assert_eq!(look.day_time(first), first + 6000);
         // A server can send any clock: it stays at the chosen time, with the same moon.
         for world in [i64::MIN, i64::MIN + 24000, i64::MAX - 24000, i64::MAX] {
             for t in [0, 6000, 23999] {
