@@ -281,9 +281,11 @@ def parse_callgrind_file(path: Path):
         if line.startswith("events:"):
             events = line.split(":", 1)[1].split()
         elif line.startswith("summary:"):
-            vals = [int(x) for x in line.split(":", 1)[1].split()]
             if events and "Ir" in events and summary is None:
-                summary = vals[events.index("Ir")]
+                # A line cut short or damaged is no total, like a missing one.
+                count = line.split(":", 1)[1].split()[events.index("Ir"):][:1]
+                if count and re.fullmatch(r"[0-9]+", count[0]):
+                    summary = int(count[0])
         elif line.startswith("fn="):
             name, _ = _fn_ref(line[3:], idmap)
             current = name if name is not None else "?"

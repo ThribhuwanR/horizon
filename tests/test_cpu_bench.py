@@ -572,10 +572,13 @@ class CallgrindAnalyzeTests(unittest.TestCase):
         self.assertEqual(summary["delta_ir"], -100)
 
     def test_a_file_without_a_total_makes_its_side_incomplete(self):
-        # The second branch process: its header without the summary line, one with no Ir column, and the empty file
+        # The second process: its header without the summary line, without a usable Ir total in it, and the empty file
         # that Valgrind leaves behind for a process that was killed.
         for name, damaged in (("no summary", "events: Ir\nfn=foo\n10 500\ntotals: 500\n"),
                               ("no Ir event", "events: Dr\nsummary: 500\nfn=foo\n10 500\n"),
+                              ("summary without Ir", "events: Dr Ir\nsummary: 500\nfn=foo\n10 1 500\n"),
+                              ("empty summary", "events: Ir\nsummary:\nfn=foo\n10 500\n"),
+                              ("damaged summary", "events: Ir\nsummary: 12x\nfn=foo\n10 500\n"),
                               ("empty", "")):
             for side in ("base", "branch"):
                 with self.subTest(case=name, side=side), tempfile.TemporaryDirectory() as tmp:
