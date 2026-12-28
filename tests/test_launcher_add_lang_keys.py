@@ -51,7 +51,9 @@ class LangKeys(unittest.TestCase):
         self.refused("both added and removed", "Hello", "--remove", "Hello")
 
     def test_the_real_catalogs_can_be_read(self):
-        for path in lang.LANG.glob("*.json"):
+        paths = list(lang.LANG.glob("*.json"))
+        self.assertTrue(paths)
+        for path in paths:
             with self.subTest(path.name):
                 self.assertTrue(lang.read(path.read_text(encoding="utf-8")))
 
