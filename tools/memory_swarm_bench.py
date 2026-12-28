@@ -49,6 +49,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HASH_KEY = re.compile(r"hash|checksum|digest|sha-?256", re.I)
+# A field whose own name ends in the word: its number is an identity, not a cost. The last word only, as
+# `hash_errors`, `hash_ms` and `to_hash.median` count or time something.
+NUMBER_HASH_KEY = re.compile(r"(?:^|[._-])(?:hash|checksum|digest|sha[_-]?256)$", re.I)
 TEXT_TIMEOUT = 900
 
 
@@ -97,6 +100,9 @@ def parse_stdout(text):
     kv = {}
     for key, value in re.findall(r"(\w[\w.-]*)=(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)", text):
         kv[key] = float(value)
+    for key, value in re.findall(r"(\w[\w.-]*)=([^\s,;]+)", text):
+        if NUMBER_HASH_KEY.search(key):
+            kv[key] = value  # as printed: a float would round a 64-bit checksum
     return [kv] if kv else []
 
 
@@ -151,6 +157,9 @@ def flatten(obj, prefix="", out=None, hashes=None):
                 flatten(value, f"{prefix}.{i}", out, hashes)
     elif isinstance(obj, bool):
         pass
+    elif isinstance(obj, (int, float)) and NUMBER_HASH_KEY.search(prefix):
+        # Every digit counts, so no float(); NaN is no identity, like a blank string.
+        hashes[prefix] = repr(obj) if math.isfinite(obj) else ""
     elif isinstance(obj, (int, float)):
         if math.isfinite(obj):
             out[prefix] = float(obj)
