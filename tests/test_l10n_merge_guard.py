@@ -6,12 +6,15 @@ string one a proofreader approved. These tests drive it over a tiny repository, 
 """
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import yaml
 
 from tools import l10n_merge_guard
 
@@ -208,6 +211,29 @@ class GuardTests(unittest.TestCase):
         file = self.root / "l10n.patch"
         file.write_text(body, encoding="utf-8")
         return str(file)
+
+    def test_the_required_check_runs_the_guard_main_has_now(self):
+        """The workflow's own step: neither the branch's guard nor the one main had when the branch began."""
+        guard = "tools/l10n_merge_guard.py"
+        self.write(guard, "print('old')\n")
+        self.commit("the guard of old")
+        self.git("switch", "-q", "-c", "l10n/crowdin")
+        self.write(guard, "print('branch')\n")
+        head = self.commit("the branch's own guard")
+        self.git("switch", "-q", "main")
+        self.write(guard, "import sys\nsys.exit('main: ' + ' '.join(sys.argv[1:]))\n")
+        base = self.commit("a stricter guard")
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/l10n-paths.yml"
+        steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["paths"]["steps"]
+        step, = (step["run"] for step in steps if step.get("id") == "judge")
+        with tempfile.TemporaryDirectory() as checkout:
+            self.git("clone", "-q", "--branch", "main", str(self.root), checkout)
+            env = {**os.environ, "BASE": base, "HEAD": head, "TOKEN": "none", "GITHUB_WORKSPACE": checkout,
+                   "RUNNER_TEMP": checkout}
+            result = subprocess.run(["bash", "-e", "-c", step], cwd=checkout, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("main: ", result.stderr)
+        self.assertIn(self.git("merge-base", base, head).strip(), result.stderr)
 
     def test_the_approved_export_has_to_carry_the_string_too(self):
         """A mark in the record a person wrote by hand is not a proofreader's approval."""
