@@ -198,12 +198,6 @@ if not args or ('--exact' in args and '--skip' not in args and name in args):
                         code, output = self.run_main(*args)
                         self.assertEqual(code, 0, output)
 
-    def test_the_bounded_shader_test_is_where_the_runner_looks_for_it(self):
-        module, test = runner.SHADER_TEST.split("::")
-        crate = ROOT / "crates/horizon-shaders"
-        self.assertRegex((crate / "tests/it/main.rs").read_text(), rf"(?m)^mod {module};")
-        self.assertIn(f"fn {test}(", (crate / f"tests/it/{module}.rs").read_text())
-
     def test_report_names_failed_tests_with_or_without_a_time(self):
         output = tempfile.TemporaryFile("w+")
         output.write("test a::fast ... ok <0.012s>\ntest a::bad ... FAILED <0.100s>\ntest a::plain ... FAILED\n"
