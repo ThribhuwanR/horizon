@@ -41,6 +41,8 @@ LINE_REST = re.compile(r"(?:[^\S\n]*(?=\n|\Z))?")
 NEWLINE = re.compile(r"\n")
 # `let mut c = std::process::` before a `Command::new(`.
 VARIABLE = re.compile(r"\b(\w+)\s*(?::[^=;{}]*)?=\s*(?:\{\s*)*(?:\w+\s*::\s*)*\Z")
+# `let mut child = c;`, `child = &mut c;` or `let child = c.arg(..)`: another variable for the command in one of {}.
+MOVED = r"\b(\w+)\s*(?::[^=;{{}}]*)?=\s*(?:&\s*(?:mut\b\s*)?)?(?:{})\b\s*[;.]"
 # How far before a `Command::new(` its variable is looked for.
 BINDING = 400
 NESTING = re.compile(r"Command::new\(|[()\[\]{},]")
@@ -84,7 +86,8 @@ def without_nested(code, begin, end):
 
 def command_spans(code, start):
     """The spans of blanked `code` that build and run the command made at `start`: the statement there and, when it
-    puts the command in a variable, the later ones that name it, up to the one that runs it. Where the statement
+    puts the command in a variable, the later ones that name it (or a variable it is moved to or borrowed by), up to
+    the one that runs it. Where the statement
     neither runs it nor puts it in a variable (a closure makes it, say), every later one without a command of its own
     counts. At most 40 lines, and never past the end of the helper that returns it built (a `}` left of the first
     line)."""
@@ -96,18 +99,23 @@ def command_spans(code, start):
         if count == 40 or (text.strip() == "}" and len(text) - len(text.lstrip()) < indent):
             limit = newline.start()
             break
-    spans, name = [], None
-    if bound := VARIABLE.search(code, max(0, start - BINDING), start):
-        name = re.compile(rf"\b{bound[1]}\b")
+    bound = VARIABLE.search(code, max(0, start - BINDING), start)
+    spans, names = [], {bound[1]} if bound else set()
     for begin, end in pieces(code, start, limit):
         own = without_nested(code, begin, end)
         if begin != start:
-            if name and not any(name.search(code, *span) for span in own):
+            held = "|".join(sorted(names))
+            if names and not any(re.compile(rf"\b(?:{held})\b").search(code, *span) for span in own):
                 continue
             if any(START.search(code, *span) for span in own):
-                if name and re.compile(rf"\b{name.pattern}\s*=").search(code, begin, end):
-                    break  # the name now holds another command
+                taken = re.compile(rf"\b({held})\s*=").search(code, begin, end) if names else None
+                if taken:
+                    names.discard(taken[1])  # it now holds another command
+                    if not names:
+                        break
                 continue
+            if names and (moved := re.compile(MOVED.format(held)).search(code, begin, end)):
+                names.add(moved[1])
         spans += own
         if any(END.search(code, *span) for span in own):
             break

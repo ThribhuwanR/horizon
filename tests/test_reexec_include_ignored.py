@@ -190,6 +190,25 @@ class Reruns(unittest.TestCase):
                 self.assertEqual(len(reexec.missing(lines)), 1)
                 self.assertIn('a.args(["--include-ignored", "--exact", "actor"]);', "\n".join(reexec.fix(lines)))
 
+    def test_a_command_moved_to_another_variable_is_followed(self):
+        for move in ("let mut child = c;", "let child: &mut Command = &mut c;", "let child = c.env(KEY, value);",
+                     "let first = c;\nlet mut child = first;", "let mut child = c;\nlet c = Command::new(other);"):
+            for flag, found in (("", 1), ('"--include-ignored", ', 0)):
+                with self.subTest(move=move, flag=flag), tempfile.TemporaryDirectory() as folder:
+                    source = (f'fn f() {{\nlet mut c = Command::new(std::env::current_exe().unwrap());\n{move}\n'
+                              f'child.args([{flag}"--exact", "actor"]);\nassert!(child.status().unwrap().success());\n}}\n')
+                    path = Path(folder) / "moved.rs"
+                    path.write_text(source)
+                    with mock.patch.object(reexec, "ROOT", Path(folder)), \
+                            mock.patch.object(reexec, "sources", return_value=[path]), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(reexec.main(True), found)
+                        self.assertEqual(path.read_text(), source)
+                        self.assertEqual(reexec.main(False), 0)
+                        self.assertEqual(path.read_text(), source if not found else
+                                         source.replace('"--exact"', '"--include-ignored", "--exact"'))
+                        self.assertEqual(reexec.main(True), 0)
+
     def test_a_command_made_inside_an_argument_is_not_the_outer_one(self):
         nested = 'String::from_utf8(Command::new("pwd").arg({}).output().unwrap().stdout)'
         for flags, found in ((('"--include-ignored"', '"-P"'), 0), (('"-q"', '"--include-ignored"'), 1)):
