@@ -447,7 +447,7 @@ pub fn seed_create_world(game_dir: &Path) -> Option<(PathBuf, Vec<String>)> {
     }
     let seeded = temp_folder()
         .map_err(|e| e.to_string())
-        .and_then(|dir| copy(&from, &dir).map(|()| dir));
+        .and_then(|dir| copy_packs(&from, &dir).map(|()| dir));
     match seeded {
         Ok(dir) => Some((dir, ids)),
         Err(e) => {
@@ -465,7 +465,7 @@ pub fn install_new_world_packs(game_dir: &Path, world: &Path) -> Result<(), Stri
     if !from.is_dir() || exists("level.dat") || exists("level.dat_old") {
         return Ok(());
     }
-    copy(&from, &world.join("datapacks"))
+    copy_packs(&from, &world.join("datapacks"))
 }
 
 /// A new empty folder for Create World's packs
@@ -499,7 +499,7 @@ pub fn folder_stamp(dir: &Path) -> Vec<(String, Option<std::time::SystemTime>)> 
 /// `<world>/datapacks`. Which of them are on is the world's level.dat
 /// `DataPacks` (`WorldDataConfiguration.dataPacks`), written with the level.
 pub fn install(dir: &Path, world: &Path) -> Result<(), String> {
-    copy(dir, &world.join("datapacks"))
+    copy_packs(dir, &world.join("datapacks"))
 }
 /// A world's data pack selection, `DataPackConfig`: the enabled pack ids,
 /// lowest priority first, and the disabled ones.
@@ -576,7 +576,7 @@ pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>
         return (None, selected);
     }
     let dir = temp_folder().ok().and_then(|dir| {
-        if copy(&world.join("datapacks"), &dir).is_ok() {
+        if copy_packs(&world.join("datapacks"), &dir).is_ok() {
             Some(dir)
         } else {
             let _ = std::fs::remove_dir_all(&dir);
@@ -585,17 +585,54 @@ pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>
     });
     (dir, selected)
 }
-/// A file, or a folder and everything in it.
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
+/// What is in a folder of packs, into another. A link in it, or in one of its packs, that
+/// `allowed_symlinks.txt` doesn't allow leaves that pack out, as [`discover_folder`] does: it could
+/// bring any file of this computer into a world, which Realms then uploads.
+fn copy_packs(from: &Path, to: &Path) -> Result<(), String> {
+    copy_packs_with(from, to, &crate::packs::DirectoryValidator::game())
+}
+fn copy_packs_with(
+    from: &Path,
+    to: &Path,
+    validator: &crate::packs::DirectoryValidator,
+) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{} -> {}: {e}", from.display(), to.display());
-    if !from.is_dir() {
-        return std::fs::copy(from, to).map(drop).map_err(err);
+    if std::fs::symlink_metadata(to).is_ok_and(|to| to.is_symlink()) {
+        return Err(format!("{} is a link to another place", to.display()));
     }
     std::fs::create_dir_all(to).map_err(err)?;
     for e in std::fs::read_dir(from).map_err(err)? {
         let e = e.map_err(err)?;
-        copy(&e.path(), &to.join(e.file_name()))?;
+        if let Some(pack) = crate::packs::detected_pack_path(&e.path(), validator).map_err(err)? {
+            copy(&pack, &to.join(e.file_name()), &mut Vec::new())?;
+        }
     }
+    Ok(())
+}
+/// A file, or a folder and everything in it. Its links are allowed ones and are followed, but not
+/// into a folder around them (`above`) or around the copy.
+fn copy(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> Result<(), String> {
+    let fail = |e: &dyn std::fmt::Display| format!("{} -> {}: {e}", from.display(), to.display());
+    let err = |e: std::io::Error| fail(&e);
+    let kind = std::fs::metadata(from).map_err(err)?;
+    if kind.is_file() {
+        return std::fs::copy(from, to).map(drop).map_err(err);
+    }
+    if !kind.is_dir() {
+        return Err(fail(&"neither a file nor a folder"));
+    }
+    let folder = std::fs::canonicalize(from).map_err(err)?;
+    std::fs::create_dir_all(to).map_err(err)?;
+    let copy_of = std::fs::canonicalize(to).map_err(err)?;
+    if above.contains(&folder) || copy_of.starts_with(&folder) {
+        return Err(fail(&"a link to a folder it is in"));
+    }
+    above.push(folder);
+    for e in std::fs::read_dir(from).map_err(err)? {
+        let e = e.map_err(err)?;
+        copy(&e.path(), &to.join(e.file_name()), above)?;
+    }
+    above.pop();
     Ok(())
 }
 
@@ -2700,6 +2737,64 @@ mod tests {
         install_new_world_packs(&game, &old).unwrap();
         assert!(discover(&old).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A folder of packs is copied with a new world, and a Realm's is uploaded.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_is_not_allowed_is_not_copied_with_the_packs() {
+        use crate::packs::DirectoryValidator;
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let (packs, outside) = (root.path().join("packs"), root.path().join("outside"));
+        for dir in [&packs.join("good/data"), &packs.join("bad"), &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for pack in ["good", "bad"] {
+            std::fs::write(packs.join(pack).join("pack.mcmeta"), "{}").unwrap();
+        }
+        std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+        symlink(outside.join("secret.txt"), packs.join("bad/leaked.txt")).unwrap();
+        symlink("..", packs.join("bad/loop")).unwrap();
+        symlink(&outside, packs.join("elsewhere")).unwrap();
+        symlink(outside.join("secret.txt"), packs.join("notes.txt")).unwrap();
+        let names = |dir: &Path| {
+            let entries = std::fs::read_dir(dir).unwrap();
+            let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            names
+        };
+        let copied = |to: &str, validator: &DirectoryValidator| {
+            let to = root.path().join(to);
+            copy_packs_with(&packs, &to, validator).map(|()| to)
+        };
+        let none = DirectoryValidator::default();
+        let world = copied("none", &none).unwrap();
+        assert_eq!(names(&world), ["good"]);
+        assert_eq!(names(&world.join("good")), ["data", "pack.mcmeta"]);
+        // Allowed links are followed, but not in circles.
+        let list = root.path().join(crate::packs::ALLOWED_SYMLINKS_CONFIG_NAME);
+        std::fs::write(&list, format!("{}\n", outside.display())).unwrap();
+        let world = copied("allowed", &DirectoryValidator::parse(&list)).unwrap();
+        assert_eq!(names(&world), ["elsewhere", "good", "notes.txt"]);
+        assert!(world.join("elsewhere/secret.txt").is_file());
+        assert!(!world.join("elsewhere").is_symlink());
+        std::fs::write(&list, format!("{}\n..\n", outside.display())).unwrap();
+        let circle = copied("circle", &DirectoryValidator::parse(&list)).unwrap_err();
+        assert!(circle.contains("a link to a folder it is in"), "{circle}");
+        // A world's own `datapacks` that leads elsewhere is not written through.
+        symlink(&outside, root.path().join("linked")).unwrap();
+        assert!(copied("linked", &none).is_err());
+        assert_eq!(names(&outside), ["secret.txt"]);
+        // Nor into a folder that the copy itself is in.
+        let root = tempfile::tempdir().unwrap();
+        let packs = root.path().join("packs");
+        std::fs::create_dir(&packs).unwrap();
+        symlink(root.path(), packs.join("around")).unwrap();
+        let list = root.path().join(crate::packs::ALLOWED_SYMLINKS_CONFIG_NAME);
+        std::fs::write(&list, root.path().display().to_string()).unwrap();
+        let validator = DirectoryValidator::parse(&list);
+        assert!(copy_packs_with(&packs, &root.path().join("world"), &validator).is_err());
     }
 
     #[test]
