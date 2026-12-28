@@ -3,6 +3,7 @@ import contextlib
 import io
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -36,6 +37,7 @@ def chunk(status="minecraft:full", block="minecraft:stone", sections=(0,)):
 class Server:
     """A server that logs an error while it generates, among the lines of a poll that is then dropped."""
     def __init__(self, *_):
+        self.output = threading.Condition()
         self.lines = ['[Server/INFO]: Done (1.0s)! For help, type "help"']
         self.polls = 0
 

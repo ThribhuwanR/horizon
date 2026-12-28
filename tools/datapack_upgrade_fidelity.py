@@ -81,7 +81,9 @@ def run_server(version, folder, seed, pack, chunks):
             if not any(l.endswith("[Server] unloaded") for l in server.lines[start:]):
                 break
             # Polls are cheap, but each adds lines to the kept log. An error among them stays.
-            server.lines[start:] = [l for l in server.lines[start:] if ERRORS.search(l)]
+            # The lock is the one the server's output is added under.
+            with server.output:
+                server.lines[start:] = [l for l in server.lines[start:] if ERRORS.search(l)]
             time.sleep(5)
         server.console("save-all flush")
         server.wait_for(r"Saved the game", timeout=600)
