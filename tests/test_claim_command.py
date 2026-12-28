@@ -426,6 +426,12 @@ class WorkflowTests(unittest.TestCase):
             if "github.event.comment" in line and "run:" in line:
                 self.fail(f"comment data in a shell line: {line}")
 
+    def test_every_command_waits_for_the_one_before_it(self):
+        # A run reads the claims, then assigns. Two at once could both find an issue free, or both find room for one
+        # more claim. `queue: max` keeps every waiting command; without it a third one would cancel the second.
+        text = (ROOT / ".github/workflows/claim-command.yml").read_text()
+        self.assertIn("    concurrency:\n      group: claim-command\n      queue: max\n", text)
+
 
 if __name__ == "__main__":
     unittest.main()

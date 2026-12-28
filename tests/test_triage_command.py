@@ -1,3 +1,4 @@
+import re
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -310,6 +311,21 @@ class WorkflowTests(unittest.TestCase):
         for perm in ("issues: write", "pull-requests: write", "contents: read"):
             self.assertIn(perm, text)
         self.assertNotIn("contents: write", text)
+
+    def test_the_job_starts_for_every_command_the_script_takes(self):
+        text = (ROOT / ".github/workflows/triage-command.yml").read_text()
+        starts = re.findall(r"startsWith\(github\.event\.comment\.body, '([^']+)'\)", text)
+        for verb in tc.COMMANDS:
+            for said in (f"/{verb}", f"🤖 Agent: /{verb}"):  # an agent's comments start this way (AGENTS.md)
+                with self.subTest(said=said):
+                    self.assertIn(said, starts)
+                    self.assertEqual(tc.parse(f"{said} bug" if "label" in verb else said).verb, verb)
+
+    def test_one_reviewers_commands_wait_for_each_other(self):
+        # Each run counts the answers of the earlier ones, so two at once would both count the same.
+        text = (ROOT / ".github/workflows/triage-command.yml").read_text()
+        self.assertIn("    concurrency:\n      group: triage-${{ github.event.comment.user.id }}\n"
+                      "      queue: max\n", text)
 
 
 if __name__ == "__main__":
