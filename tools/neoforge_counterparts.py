@@ -36,11 +36,23 @@ def raw_string_end(text, i):
     return k + len(close)
 
 
+# Rust's escapes in a string: a byte, a character by its number, a line that goes on, and the one-letter ones.
+ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]+)\}|\r?\n\s*|(.))", re.S)
+LETTERS = {"n": "\n", "r": "\r", "t": "\t", "0": "\0"}
+
+
+def unescaped(match):
+    code = match[1] or match[2]
+    if code:
+        return chr(int(code.replace("_", ""), 16))
+    return LETTERS.get(match[3], match[3]) if match[3] else ""
+
+
 def string_value(text, i):
     """The ordinary or raw string literal at `i` as (its value, the index just past it), or None if there is none."""
     if text[i] == '"':
         end = string_end(text, i)
-        return re.sub(r'\\(["\\])', r"\1", text[i + 1:end - 1]), end
+        return ESCAPE.sub(unescaped, text[i + 1:end - 1]), end
     if text[i] == "r":
         end = raw_string_end(text, i)
         if end is not None:
@@ -174,14 +186,17 @@ def string_keys(attr):
         literal = string_value(attr, i)
         if literal is not None:
             value, i = literal
-            found.setdefault(name, []).append(value)
+            if name is not None:
+                found[name].append(value)
             continue
         word = re.compile(r"(\w+)(\s*=)?").match(attr, i)
         if word is None:
             i += 1
             continue
         if word[2]:
+            # The hook catalog keeps the last of a repeated key's values too.
             name = word[1]
+            found[name] = []
         i = word.end()
     return found
 
