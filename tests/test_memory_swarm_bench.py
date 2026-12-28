@@ -213,7 +213,8 @@ class MemorySwarmBenchTests(unittest.TestCase):
 
     def test_a_number_that_names_the_output_is_never_a_cost(self):
         same = {"alloc_bytes": 100}
-        for name, base, branch in (("checksum", 100, 90), ("output_checksum", 100, 90), ("hash", 1.5, 1.25),
+        for name, base, branch in (("checksum", 100, 90), ("output_checksum", 100, 90), ("outputChecksum", 100, 90),
+                                   ("hash", 1.5, 1.25), ("sha_256", 7, 5),
                                    ("digest", 1 << 63, (1 << 63) - 1), ("sha256", 7, 5)):
             with self.subTest(name=name):
                 self.assertEqual(
@@ -227,9 +228,25 @@ class MemorySwarmBenchTests(unittest.TestCase):
                          (0, "VERDICT: WIN on 1 metric(s): alloc_bytes"))
 
     def test_a_number_that_is_no_value_is_no_identity(self):
-        code, verdict = self.verdict(checksum=float("nan"))
-        self.assertEqual(code, 2)
-        self.assertIn("no complete matching hash", verdict)
+        for value in ("NaN", "Infinity", "-Infinity"):
+            for line in ('BENCH {{"alloc_bytes": {cost}, "checksum": {value}}}\n',
+                         "alloc_bytes={cost} checksum={value}\n"):
+                with self.subTest(value=value, line=line):
+                    code, verdict = self.verdict(
+                        line=lambda side: line.format(cost=100 if side == "base" else 90, value=value))
+                    self.assertEqual(code, 2)
+                    self.assertIn("no complete matching hash", verdict)
+
+    def test_a_checksum_with_a_fraction_keeps_every_digit(self):
+        # Both round to the same float.
+        for line in ('BENCH {{"alloc_bytes": {cost}, "checksum": {value}}}\n',
+                     '{{"alloc_bytes": {cost},\n "checksum": {value}}}'):
+            for branch, expected in (("9007199254740992.0", 2), ("9007199254740993.0", 0)):
+                with self.subTest(line=line, branch=branch):
+                    code, _ = self.verdict(line=lambda side: line.format(
+                        cost=100 if side == "base" else 90,
+                        value="9007199254740993.0" if side == "base" else branch))
+                    self.assertEqual(code, expected)
 
     def test_counts_and_times_of_hashing_stay_costs(self):
         def extra(side):
@@ -239,7 +256,7 @@ class MemorySwarmBenchTests(unittest.TestCase):
                          (0, "VERDICT: WIN on 3 metric(s): hash_errors, hash_ms, unpack_to_hash.median"))
 
     def test_the_checksum_of_key_value_output_is_read_as_printed(self):
-        for base, branch, expected in (("100", "90", 2), ("12ab", "12cd", 2),
+        for base, branch, expected in (("100", "90", 2), ("12ab", "12cd", 2), ("nano", "nano", 0),
                                        ("9007199254740993", "9007199254740992", 2), ("90", "90", 0)):
             with self.subTest(base=base, branch=branch):
                 code, _ = self.verdict(line=lambda side: f"alloc_bytes={100 if side == 'base' else 90} "
