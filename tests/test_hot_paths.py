@@ -176,6 +176,22 @@ class Trend(unittest.TestCase):
         self.assertEqual(len(points), 1)
         self.assertFalse(hot_paths.stepped(points))
 
+    def test_a_changed_workload_ends_the_series_when_the_metric_was_not_measured(self):
+        def between(checksum, workload=True):
+            runs = [run('a', '2026-11-10T10:00:00Z', 5000.0), run('b', '2026-11-11T10:00:00Z', 9000.0, checksum=checksum),
+                    run('c', '2026-11-12T10:00:00Z', 5500.0)]
+            del runs[1]['metrics'][self.NAME]
+            if not workload:
+                runs[1]['workloads'].clear()
+            return hot_paths.series(runs, self.NAME)
+
+        points = between('1' * 16)
+        self.assertEqual([run['commit'][0] for run, _, _ in points], ['c'])
+        self.assertFalse(hot_paths.stepped(points))
+        # The same work without this metric (no Valgrind there), or a run without the workload, changes nothing.
+        self.assertEqual([run['commit'][0] for run, _, _ in between('0' * 16)], ['a', 'c'])
+        self.assertEqual([run['commit'][0] for run, _, _ in between('0' * 16, workload=False)], ['a', 'c'])
+
     def test_wall_time_is_compared_within_one_host_label_only(self):
         runs = [run('a', '2026-11-10T10:00:00Z', 5000.0, host='alpha'), run('b', '2026-11-11T10:00:00Z', 5000.0, host='beta'),
                 run('c', '2026-11-12T10:00:00Z', 5000.0, host='beta')]

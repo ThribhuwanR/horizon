@@ -340,10 +340,14 @@ def series(runs, name):
     workload, _, metric = name.rpartition('.')
     kept = []
     for run in reversed(runs):
-        if name not in run['metrics']:
+        measured = name in run['metrics']
+        # A run can know the workload's work and lack this metric (no sample of it did that work).
+        if kept and (measured or workload in run['workloads']) and (
+                run['workloads'].get(workload) != kept[0][0]['workloads'][workload]):
+            break
+        if not measured:
             continue
-        if kept and (run['workloads'].get(workload) != kept[0][0]['workloads'][workload]
-                     or setting(run, metric) != setting(kept[0][0], metric)):
+        if kept and setting(run, metric) != setting(kept[0][0], metric):
             break
         values = run['metrics'][name]
         kept.append((run, middle(values), spread(values)))
