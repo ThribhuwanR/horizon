@@ -19,7 +19,7 @@ fn running() -> Value {
 #[test]
 fn a_sign_in_line_that_is_not_utf_8_does_not_end_the_reading() {
     let output =
-        b"caf\xe9: a warning\n\nTo authenticate, visit:\n\n\thttps://login.tailscale.com/a/1\r\n\
+        b"caf\xe9: a warning\n\nTo authenticate, visit:\n\n\thttps://bad\xff\n\thttps://login.tailscale.com/a/1\r\n\
         https://login.tailscale.com/a/2\nfailed: denied\n\n";
     let mut opened = Vec::new();
     let diagnostic = read_sign_in(&output[..], |url| {

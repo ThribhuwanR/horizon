@@ -253,7 +253,11 @@ fn read_sign_in(output: impl std::io::Read, mut open: impl FnMut(&str) -> bool) 
         .map_while(Result::ok)
     {
         let line = String::from_utf8_lossy(&line);
-        if let Some(url) = line.split_whitespace().find(|w| w.starts_with("https://")) {
+        // A link with a byte that isn't UTF-8 in it is no link to open.
+        if let Some(url) = line
+            .split_whitespace()
+            .find(|w| w.starts_with("https://") && !w.contains(char::REPLACEMENT_CHARACTER))
+        {
             if !opened {
                 opened = open(url);
             }
