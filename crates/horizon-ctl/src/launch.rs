@@ -183,7 +183,7 @@ pub fn launch(socket: &Path, args: &[String]) -> Result<Value, Value> {
 }
 
 /// [`launch`] for a caller in `cwd`. A launcher install runs the game in the game home, so a relative
-/// socket or `--game` would name one file here and another there: both are made absolute.
+/// socket, `--game` or `--resources` would name one file here and another there: all are made absolute.
 fn launch_from(cwd: &Path, socket: &Path, args: &[String]) -> Result<Value, Value> {
     // A Windows drive-relative `C:ctl.sock` stays relative after the join: `absolute` resolves it against the
     // ctl's directory on that drive, as the ctl's own opens would.
@@ -191,10 +191,19 @@ fn launch_from(cwd: &Path, socket: &Path, args: &[String]) -> Result<Value, Valu
         |e| json!({ "error": format!("--socket {}: {e}", socket.display()), "kind": "usage" }),
     )?;
     let mut o = parse(args).map_err(|e| json!({ "error": e, "kind": "usage" }))?;
+    let absolute = |flag: &str, path: &Path| {
+        std::path::absolute(cwd.join(path)).map_err(
+            |e| json!({ "error": format!("{flag} {}: {e}", path.display()), "kind": "usage" }),
+        )
+    };
     if let Some(game) = &mut o.game {
-        *game = std::path::absolute(cwd.join(&*game)).map_err(
-            |e| json!({ "error": format!("--game {}: {e}", game.display()), "kind": "usage" }),
-        )?;
+        *game = absolute("--game", game)?;
+    }
+    if let Some(at) = o.game_args.iter().position(|a| a == "--resources")
+        && let Some(resources) = o.game_args.get_mut(at + 1)
+    {
+        let path = absolute("--resources", Path::new(resources.as_str()))?;
+        *resources = path.to_string_lossy().into_owned();
     }
     horizon_client::control::check_path(socket).map_err(
         |e| json!({ "error": format!("--socket {}: {e}", socket.display()), "kind": "usage" }),
@@ -361,15 +370,17 @@ mod tests {
         std::fs::set_permissions(build.join(CLIENT), std::fs::Permissions::from_mode(0o755))
             .unwrap();
         // Relative to `caller`, which isn't this process's directory.
-        let args = ["--game".to_owned(), format!("build/{CLIENT}")];
-        let reply = launch_from(&caller, Path::new("ctl.sock"), &args).unwrap_err();
-        let seen = std::fs::read_to_string(&seen).unwrap_or_else(|e| panic!("{e}: {reply}"));
-        let given = seen.lines().skip_while(|a| *a != "--resources").nth(1);
-        assert_eq!(
-            given,
-            build.join(".local/horizon-client/26.3").to_str(),
-            "{seen}"
-        );
+        let mut args = vec!["--game".to_owned(), format!("build/{CLIENT}")];
+        for resources in [
+            build.join(".local/horizon-client/26.3"),
+            caller.join("custom"),
+        ] {
+            let reply = launch_from(&caller, Path::new("ctl.sock"), &args).unwrap_err();
+            let seen = std::fs::read_to_string(&seen).unwrap_or_else(|e| panic!("{e}: {reply}"));
+            let given = seen.lines().skip_while(|a| *a != "--resources").nth(1);
+            assert_eq!(given, resources.to_str(), "{seen}");
+            args.extend(["--resources".to_owned(), "custom".to_owned()]);
+        }
         let _ = std::fs::remove_dir_all(caller);
     }
 

@@ -1334,6 +1334,8 @@ mod tests {
     #[test]
     fn a_script_line_that_is_not_utf_8_is_an_error() {
         let mut s = Session::new(PathBuf::from("/nonexistent"), None);
+        // The developer's own game home may have No AI on.
+        s.home = std::env::temp_dir().join("horizon-ctl-script-no-home");
         let lines: &[u8] = b"# Caf\xe9\nchat hi\n";
         assert_eq!(script(&mut s, lines, false, false), USAGE);
         // With --keep-going the next command is tried: here there is no game to take it.
