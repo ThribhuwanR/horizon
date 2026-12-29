@@ -7,6 +7,7 @@ string one a proofreader approved. These tests drive it over a tiny repository, 
 import contextlib
 import io
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/ci/vendor/pyyaml-6.0.3.zip"))
 import yaml  # noqa: E402
 
+from tests.environment import workflow_bash  # noqa: E402
 from tools import l10n_merge_guard  # noqa: E402
 
 LANG = "crates/horizon-client/assets/horizon/lang"
@@ -214,6 +216,7 @@ class GuardTests(unittest.TestCase):
         file.write_text(body, encoding="utf-8")
         return str(file)
 
+    @unittest.skipUnless(workflow_bash(), "needs bash")
     def test_the_required_check_runs_the_guard_main_has_now(self):
         """The workflow's own step: neither the branch's guard nor the one main had when the branch began."""
         guard = "tools/l10n_merge_guard.py"
@@ -228,11 +231,17 @@ class GuardTests(unittest.TestCase):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/l10n-paths.yml"
         steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["paths"]["steps"]
         step, = (step["run"] for step in steps if step.get("id") == "judge")
-        with tempfile.TemporaryDirectory() as checkout:
+        with tempfile.TemporaryDirectory() as checkout, tempfile.TemporaryDirectory() as programs:
             self.git("clone", "-q", "--branch", "main", str(self.root), checkout)
+            # Windows has a python.exe, but often no python3.
+            python = Path(programs) / "python3"
+            with open(python, "w", newline="\n", encoding="utf-8") as shim:
+                shim.write(f'#!/bin/sh\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n')
+            python.chmod(0o755)
             env = {**os.environ, "BASE": base, "HEAD": head, "TOKEN": "none", "GITHUB_WORKSPACE": checkout,
-                   "RUNNER_TEMP": checkout}
-            result = subprocess.run(["bash", "-e", "-c", step], cwd=checkout, env=env, capture_output=True, text=True)
+                   "RUNNER_TEMP": checkout, "PATH": programs + os.pathsep + os.environ["PATH"]}
+            result = subprocess.run([workflow_bash(), "-e", "-c", step], cwd=checkout, env=env,
+                                    capture_output=True, text=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("main: ", result.stderr)
         self.assertIn(self.git("merge-base", base, head).strip(), result.stderr)
