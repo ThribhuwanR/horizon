@@ -222,7 +222,19 @@ def command_alias_scopes(source):
                                   for event in events)}
 
     def lookup(frames, name):
-        return next((frame[name] for frame in reversed(frames) if name in frame), default.get(name, False))
+        """Whether `name` is a process's Command. An alias may stand before what it names, so its target is
+        looked up only here, where the alias stands and with every item of the file known."""
+        seen = set()
+        while True:
+            frame = next((frame for frame in reversed(frames) if name in frame), None)
+            if frame is None:
+                return default.get(name, False)
+            if isinstance(frame[name], bool):
+                return frame[name]
+            if (id(frame), name) in seen:
+                return False  # Aliases that name each other.
+            seen.add((id(frame), name))
+            frames, name = frame[name]
 
     frames = [({},)]
     offsets, scopes = [0], [frames[-1]]
@@ -234,7 +246,7 @@ def command_alias_scopes(source):
         if binding := event["alias"] or event["binding"]:
             name, target = binding.removeprefix("r#"), (event["target"] or "").removeprefix("r#")
             if name in names or name == "Command":
-                frames[-1][-1][name] = "::" in target or bool(target) and lookup(frames[-1], target)
+                frames[-1][-1][name] = (frames[-1], target) if target and "::" not in target else bool(target)
             continue
         if event["module"]:
             frames.append(({},))  # A child module has its own import namespace.

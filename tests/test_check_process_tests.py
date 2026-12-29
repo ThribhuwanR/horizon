@@ -612,6 +612,7 @@ class ProcessTests(unittest.TestCase):
             #[test] fn bound() { let mut c = Raw::new("x"); c.arg("y"); c.output(); }
             #[test] fn rooted() { Rooted::new("x").output().unwrap(); }
             #[test] fn first() { First::new("x").output().unwrap(); }
+            #[test] fn second() { Second::new("x").output().unwrap(); }
             #[test] fn helper() { run(&mut Cmd::new("x")); }
             #[test] fn returned() { stage().output().unwrap(); }
             #[test] fn builds_only() { let _ = Cmd::new("x"); }
@@ -623,7 +624,23 @@ class ProcessTests(unittest.TestCase):
             """
         self.assertEqual(names(source), [("direct", "runs a Command"), ("bound", "runs a Command"),
                                          ("rooted", "runs a Command"), ("first", "runs a Command"),
+                                         ("second", "runs a Command"),
                                          ("helper", "run -> runs a Command"), ("returned", "runs a Command")])
+
+    def test_a_type_alias_may_stand_before_what_it_names(self):
+        test = '#[test] fn t() { Tool::new("x").status().unwrap(); }'
+        alias, found = "type Tool = Proc;", [("t", "runs a Command")]
+        for named in ("type Proc = std::process::Command;", "use std::process::Command as Proc;",
+                      "type Proc = Inner; type Inner = std::process::Command;"):
+            for source in (f"{alias} {named} {test}", f"{named} {alias} {test}", f"{test} {alias} {named}",
+                           f"fn outer() {{ {alias} {named} {test} }}"):
+                self.assertEqual(names(source), found, source)
+        # The target is looked up where the alias stands, not where the alias is used.
+        inner, use = "mod m { type Proc = std::process::Command; }", 'Tool::new("x").status();'
+        self.assertEqual(names(f"{alias} {named} #[test] fn t() {{ type Proc = Ui; {use} }}"), found)
+        self.assertEqual(names(f"{alias} struct Proc; {inner} {test}"), [])
+        # Aliases that name each other end the search.
+        self.assertEqual(names(f"{alias} type Proc = Tool; mod m {{ type Tool = std::process::Command; }} {test}"), [])
 
     def test_a_type_alias_of_another_command_starts_no_process(self):
         source = """\
