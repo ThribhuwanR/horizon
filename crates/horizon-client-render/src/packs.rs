@@ -1015,11 +1015,28 @@ pub(crate) fn detected_pack_path(
         .map(|(target, _)| target))
 }
 /// [`detected_pack_path`] for a pack that is copied. Vanilla's check never looks behind a link that
-/// is allowed, but a copy follows it, so here every link behind one has to be allowed too.
+/// is allowed, but a copy follows it, so here every link behind one has to be allowed too. `None` is
+/// an entry that is refused or was never a pack. `Err` is one that couldn't be looked through: it
+/// may be a selected pack, so the caller mustn't go on without it.
 pub(crate) fn copied_pack_path(
     path: &Path,
     validator: &DirectoryValidator,
 ) -> io::Result<Option<PathBuf>> {
+    // An allowed link that leads nowhere, read as the pack list reads it.
+    if let Ok(target) = fs::read_link(path)
+        && validator.allows(&target)
+        && let Err(err) = fs::symlink_metadata(&target)
+        && matches!(
+            err.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        )
+    {
+        log::warn!(
+            "Failed to read properties of '{}', ignoring: {err}",
+            path.display()
+        );
+        return Ok(None);
+    }
     let Some(pack) = detected_pack_path(path, validator)? else {
         return Ok(None);
     };

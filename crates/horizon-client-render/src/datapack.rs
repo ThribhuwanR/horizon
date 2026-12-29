@@ -445,9 +445,13 @@ pub fn seed_create_world(game_dir: &Path) -> Option<(PathBuf, Vec<String>)> {
     if ids.is_empty() {
         return None;
     }
-    let seeded = temp_folder()
-        .map_err(|e| e.to_string())
-        .and_then(|dir| copy_packs(&from, &dir).map(|()| dir));
+    let seeded = temp_folder().map_err(|e| e.to_string()).and_then(|dir| {
+        let copied = copy_packs(&from, &dir);
+        if copied.is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        copied.map(|()| dir)
+    });
     match seeded {
         Ok(dir) => Some((dir, ids)),
         Err(e) => {
@@ -589,7 +593,8 @@ pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>
 }
 /// What is in a folder of packs, into another. A link in it, or in one of its packs, that
 /// `allowed_symlinks.txt` doesn't allow leaves that pack out, as [`discover_folder`] does: it could
-/// bring any file of this computer into a world, which Realms then uploads.
+/// bring any file of this computer into a world, which Realms then uploads. A pack that can't be
+/// read is an error, so that no world is made without it.
 fn copy_packs(from: &Path, to: &Path) -> Result<(), String> {
     copy_packs_with(from, to, &crate::packs::DirectoryValidator::game())
 }
@@ -603,14 +608,10 @@ fn copy_packs_with(
     std::fs::create_dir_all(to).map_err(err)?;
     for e in std::fs::read_dir(from).map_err(err)? {
         let e = e.map_err(err)?;
-        match crate::packs::copied_pack_path(&e.path(), validator) {
-            Ok(Some(pack)) => copy(&pack, &to.join(e.file_name()), &mut Vec::new())?,
-            Ok(None) => {}
-            // The pack list leaves it out too, and it mustn't cost the world its other packs.
-            Err(err) => log::warn!(
-                "Failed to read properties of '{}', ignoring: {err}",
-                e.path().display()
-            ),
+        let pack = crate::packs::copied_pack_path(&e.path(), validator)
+            .map_err(|err| format!("{}: {err}", e.path().display()))?;
+        if let Some(pack) = pack {
+            copy(&pack, &to.join(e.file_name()), &mut Vec::new())?;
         }
     }
     Ok(())
@@ -2848,6 +2849,44 @@ mod tests {
         std::fs::write(&list, root.path().display().to_string()).unwrap();
         let validator = DirectoryValidator::parse(&list);
         assert!(copy_packs_with(&packs, &root.path().join("world"), &validator).is_err());
+    }
+    /// A pack without its files must stop the world from being made; a refused one must not.
+    #[cfg(unix)]
+    #[test]
+    fn a_pack_that_cannot_be_read_stops_the_copy() {
+        use crate::packs::DirectoryValidator;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let (packs, outside) = (root.path().join("packs"), root.path().join("outside"));
+        let data = packs.join("selected/data");
+        for dir in [&data, &packs.join("refused"), &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        symlink(&outside, packs.join("refused/data")).unwrap();
+        let copied = |to: &str, validator: &DirectoryValidator| {
+            let to = root.path().join(to);
+            copy_packs_with(&packs, &to, validator).map(|()| to)
+        };
+        let none = DirectoryValidator::default();
+        let world = copied("refused", &none).unwrap();
+        assert!(world.join("selected/data").is_dir());
+        assert!(!world.join("refused").exists());
+        let mode = |mode| std::fs::set_permissions(&data, PermissionsExt::from_mode(mode)).unwrap();
+        mode(0o000);
+        // Root reads it all the same.
+        let unreadable = std::fs::read_dir(&data).is_err();
+        let result = copied("unreadable", &none);
+        mode(0o755);
+        assert_eq!(result.is_err(), unreadable, "{result:?}");
+        // Neither does a pack go missing for an allowed link in it that can't be followed.
+        let list = root.path().join(crate::packs::ALLOWED_SYMLINKS_CONFIG_NAME);
+        for target in ["gone", "link"] {
+            std::fs::write(&list, target).unwrap();
+            symlink(target, data.join("link")).unwrap();
+            let result = copied(target, &DirectoryValidator::parse(&list));
+            assert!(result.is_err_and(|e| e.contains("selected")), "{target}");
+            std::fs::remove_file(data.join("link")).unwrap();
+        }
     }
 
     #[test]
