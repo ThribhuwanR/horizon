@@ -404,9 +404,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         let number = |what: &str| format!("{arg} needs {what}, not {value:?}");
         match arg.as_str() {
             "--server" => {
-                let (host, port) = value.rsplit_once(':').unwrap_or((&value, "25565"));
-                o.host = host.into();
-                o.port = port.parse().map_err(|_| number("a port"))?;
+                (o.host, o.port) = horizon_protocol::server_status::split_address(&value)
+                    .ok_or_else(|| number("HOST:PORT"))?;
             }
             "--bots" => o.bots = value.parse().map_err(|_| number("a number"))?,
             "--behaviour" => o.behaviour = value,
@@ -2510,6 +2509,27 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_takes_a_name_ipv4_or_ipv6_address_with_or_without_a_port() {
+        for (given, host, port) in [
+            ("127.0.0.1:25570", "127.0.0.1", 25570),
+            ("localhost", "localhost", 25565),
+            ("[::1]:25570", "::1", 25570),
+            ("[::1]", "::1", 25565),
+            ("::1", "::1", 25565),
+        ] {
+            let o = options(["--server", given].map(str::to_owned).into_iter())
+                .unwrap_or_else(|e| panic!("{given}: {e}"));
+            assert_eq!((o.host.as_str(), o.port), (host, port), "{given}");
+        }
+        for bad in ["localhost:x", "[::1", "localhost:70000", ""] {
+            assert!(
+                options(["--server", bad].map(str::to_owned).into_iter()).is_err(),
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn a_reconnecting_bot_dials_again_after_the_server_drops_it() {
