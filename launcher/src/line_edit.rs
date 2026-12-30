@@ -466,7 +466,7 @@ impl LineEdit {
 fn pasted(clipboard: &str) -> &str {
     clipboard
         .lines()
-        .find(|line| !line.trim().is_empty())
+        .find(|line| line.chars().any(|c| !c.is_whitespace() && !c.is_control()))
         .or_else(|| clipboard.lines().next())
         .unwrap_or_default()
 }
@@ -875,6 +875,11 @@ mod tests {
         assert_eq!(pasted("one\ntwo"), "one");
         assert_eq!(pasted("\nhttps://example.org\n"), "https://example.org");
         assert_eq!(pasted("\r\n  \r\n --world Test\r\n"), " --world Test");
+        // A field drops control characters: a line of them alone would paste nothing.
+        assert_eq!(
+            pasted("\n\u{7}\nhttps://example.org"),
+            "https://example.org"
+        );
         assert_eq!(pasted("  "), "  ");
         assert_eq!(pasted("\n\n"), "");
         assert_eq!(pasted(""), "");
