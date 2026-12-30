@@ -108,10 +108,10 @@ pub fn desktop_entry(exe: &Path, id: &str, name: &str) -> String {
          Categories=Game;\n\
          StartupWMClass=horizon\n\
          {INSTANCE_KEY}={id}\n",
-        executable,
-        desktop::quote(Path::new(id)),
-        exe.display(),
-        name = field(name),
+        desktop::value(&executable),
+        desktop::value(&desktop::quote(Path::new(id))),
+        desktop::value(&exe.to_string_lossy()),
+        name = desktop::value(&field(name)),
         id = field(id),
     )
 }

@@ -37,6 +37,25 @@ fn a_linux_entry_plays_its_instance() {
     assert!(odd.contains("Name=Two lines\n"));
 }
 
+/// GLib takes a value with an escape it doesn't know for missing: the shortcut then starts nothing, or shows
+/// its file's name.
+#[test]
+fn a_linux_entry_escapes_what_its_values_hold() {
+    let entry = desktop_entry(
+        Path::new("/x"),
+        r#"port:Cash $$ "max" a\b"#,
+        r"AC\DC \o/ \new",
+    );
+    assert!(
+        entry.contains("\nName=AC\\\\DC \\\\o/ \\\\new\n"),
+        "{entry}"
+    );
+    assert!(entry.contains("\nComment=Play AC\\\\DC \\\\o/ \\\\new in Horizon\n"));
+    let exec = r#"Exec="/x" play --instance "port:Cash \\$\\$ \\"max\\" a\\\\b""#;
+    assert!(entry.lines().any(|line| line == exec), "{entry}");
+    assert!(entry.ends_with("\nX-Horizon-Instance=port:Cash $$ \"max\" a\\b\n"));
+}
+
 #[test]
 fn a_linux_entry_with_percent_in_its_executable_forwards_the_instance() {
     let id = "port:Pack's %20; extras";
