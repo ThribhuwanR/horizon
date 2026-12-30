@@ -91,22 +91,6 @@ impl Config {
     /// without a word (`RELAY_PER_ADDRESS_LIMITS=false` behind a proxy would leave every client counted as
     /// one address).
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        fn var<T: std::str::FromStr>(
-            get: &impl Fn(&str) -> Option<String>,
-            name: &str,
-            expected: &str,
-        ) -> Result<Option<T>, String> {
-            let Some(text) = get(name) else {
-                return Ok(None);
-            };
-            let text = text.trim();
-            if text.is_empty() {
-                return Ok(None);
-            }
-            text.parse()
-                .map(Some)
-                .map_err(|_| format!("{name} is {text:?}: use {expected}"))
-        }
         const COUNT: &str = "a whole number";
         const NUMBER: &str = "a number";
         const FLAG: &str = "0 or 1";
@@ -178,6 +162,30 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// The TCP port to listen on, from `PORT` as `get` gives it: 7000 when unset or empty, an error when it
+/// does not parse, as [`Config::from_vars`] has it.
+pub fn listen_port(get: impl Fn(&str) -> Option<String>) -> Result<u16, String> {
+    Ok(var(&get, "PORT", "a port from 0 to 65535")?.unwrap_or(7000))
+}
+
+/// The variable `name` as a `T`: None when unset or empty, an error naming it when it does not parse.
+fn var<T: std::str::FromStr>(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    expected: &str,
+) -> Result<Option<T>, String> {
+    let Some(text) = get(name) else {
+        return Ok(None);
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    text.parse()
+        .map(Some)
+        .map_err(|_| format!("{name} is {text:?}: use {expected}"))
 }
 
 /// An address or a CIDR range: `10.1.2.3`, `10.0.0.0/8`, `fd00::/8`.
@@ -1216,6 +1224,16 @@ mod tests {
         let error = Config::from_vars(|n| (n == "RELAY_PROXY_FROM").then(|| "nowhere".to_string()))
             .unwrap_err();
         assert!(error.starts_with("RELAY_PROXY_FROM: "), "{error}");
+        // `PORT` goes the same way: `PORT=70000` listened on 7000.
+        let port =
+            |value: &'static str| listen_port(move |n| (n == "PORT").then(|| value.to_string()));
+        for value in ["70000", "http", "-1", "7000/tcp"] {
+            let error = port(value).unwrap_err();
+            assert!(error.contains("PORT") && error.contains(value), "{error}");
+        }
+        assert_eq!(port(" 7100 "), Ok(7100));
+        assert_eq!(port(""), Ok(7000));
+        assert_eq!(listen_port(|_| None), Ok(7000));
     }
 
     #[test]
