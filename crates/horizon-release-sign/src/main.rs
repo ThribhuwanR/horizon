@@ -161,7 +161,10 @@ fn check_folder(args: &[String]) -> Result<(), String> {
 /// Prints a new private key to stdout, which must be a pipe (into `gh secret set`), never a
 /// terminal, and writes its public key to `--public-out`.
 fn keygen(args: &[String]) -> Result<(), String> {
-    let (public_out, _) = options(args, "--public-out")?;
+    let (public_out, rest) = options(args, "--public-out")?;
+    if let Some(word) = rest.first() {
+        return Err(format!("keygen: unknown argument {word}"));
+    }
     let public_out = public_out
         .into_iter()
         .next()
@@ -300,6 +303,17 @@ fn verify_list(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keygen_writes_no_key_when_it_is_asked_for_more() {
+        let file = std::env::temp_dir().join(format!("horizon-keygen-{}", std::process::id()));
+        for word in ["--typo", "extra"] {
+            let args = ["--public-out", file.to_str().unwrap(), word].map(str::to_owned);
+            let error = keygen(&args).unwrap_err();
+            assert_eq!(error, format!("keygen: unknown argument {word}"));
+            assert!(!file.exists());
+        }
+    }
 
     /// `verify --tag T --only a.zip b.zip DIR` checked a.zip alone, in the folder b.zip.
     #[test]
