@@ -288,7 +288,8 @@ fn backup_name(args: &[String]) -> Result<Option<&str>, String> {
     match args {
         [] => Ok(None),
         [name] if !name.starts_with('-') => Ok(Some(name)),
-        [word] | [_, word, ..] => Err(unknown_word("backup", word)),
+        [name, word, ..] if !name.starts_with('-') => Err(unknown_word("backup", word)),
+        [word, ..] => Err(unknown_word("backup", word)),
     }
 }
 
@@ -302,11 +303,14 @@ struct Restore<'a> {
 
 /// Every word is read: a mistyped `--dimension` that was passed over would put the whole world back.
 fn restore_words(args: &[String]) -> Result<Restore<'_>, String> {
-    let Some((backup, rest)) = args
-        .split_first()
-        .filter(|(backup, _)| !backup.starts_with('-'))
-    else {
-        return Err("restore needs a backup first (`horizon-server backups` lists them)".into());
+    let (backup, rest) = match args {
+        [backup, rest @ ..] if !backup.starts_with('-') => (backup, rest),
+        [word, ..] if word != "--yes" && word != "--dimension" => {
+            return Err(unknown_word("restore", word));
+        }
+        _ => {
+            return Err("restore needs a backup first (`horizon-server backups` lists them)".into());
+        }
     };
     let mut words = Restore {
         backup,
@@ -649,6 +653,7 @@ mod command_words_tests {
                 "restore takes one --dimension",
             ),
             (&["--yes", "b"], "restore needs a backup first"),
+            (&["--typo"], "restore: unknown option --typo"),
             (&[], "restore needs a backup first"),
         ] {
             let error = restore_words(&words(args)).unwrap_err();
@@ -703,6 +708,11 @@ mod command_words_tests {
             backup_name(&words(&["before", "the", "update"]))
                 .unwrap_err()
                 .starts_with("backup: unknown argument the")
+        );
+        assert!(
+            backup_name(&words(&["--help", "before"]))
+                .unwrap_err()
+                .starts_with("backup: unknown option --help")
         );
     }
 }

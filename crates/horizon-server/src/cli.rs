@@ -768,10 +768,15 @@ fn convert_command(
     command
 }
 
-/// The last `count` lines of `text`.
-fn last_lines(text: &str, count: usize) -> Vec<&str> {
+/// The last `count` lines of a stopped server's log. A player's or a mod's bytes in it, or a write cut short,
+/// don't hide the rest.
+fn saved_log(dir: &Path, count: usize) -> Result<Vec<String>, String> {
+    let path = dir.join("logs/latest.log");
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
     let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(count)..].to_vec()
+    let last = &lines[lines.len().saturating_sub(count)..];
+    Ok(last.iter().map(|line| (*line).to_owned()).collect())
 }
 
 /// `logs [-f] [-n N]`: the last lines, from the running server or else from logs/latest.log.
@@ -780,9 +785,7 @@ pub fn logs(dir: &Path, follow: bool, count: usize) -> Result<(), String> {
         if follow {
             return Err("no server is running to follow".into());
         }
-        let path = dir.join("logs/latest.log");
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        for line in last_lines(&String::from_utf8_lossy(&bytes), count) {
+        for line in saved_log(dir, count)? {
             println!("{line}");
         }
         return Ok(());
@@ -818,7 +821,6 @@ mod tests {
         w.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    /// A player's or a mod's bytes in the log, or a write cut short, don't hide the rest of it.
     #[test]
     fn a_stopped_servers_log_is_read_past_a_line_that_is_not_utf_8() {
         let dir = std::env::temp_dir().join(format!("horizon-server-logs-{}", std::process::id()));
@@ -830,9 +832,10 @@ mod tests {
         )
         .unwrap();
         logs(&dir, false, 50).unwrap();
+        let all = ["first", "caf\u{FFFD}", "Stopping the server"];
+        assert_eq!(saved_log(&dir, 50).unwrap(), all);
+        assert_eq!(saved_log(&dir, 2).unwrap(), all[1..]);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(last_lines("a\nb\nc\n", 2), ["b", "c"]);
-        assert_eq!(last_lines("a\n", 50), ["a"]);
     }
 
     #[test]
