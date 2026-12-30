@@ -57,6 +57,7 @@ fn main() -> ExitCode {
         let config = option(&mut args, "--config")?;
         let hooks = option(&mut args, "--hooks")?;
         let offline = take_flag(&mut args, "--offline");
+        check_words(&args)?;
         let config = config
             .as_deref()
             .map(|path| {
@@ -75,6 +76,7 @@ fn main() -> ExitCode {
                 let work = path(1)?;
                 let records: Vec<Record> = pipeline::read_json(&work.join("inventory.json"))?;
                 let only = rest();
+                pipeline::check_named(&records, &only)?;
                 let want = |r: &Record| {
                     if only.is_empty() {
                         pipeline::portable(r)
@@ -193,4 +195,53 @@ fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
     let before = args.len();
     args.retain(|a| a != name);
     args.len() != before
+}
+
+/// Refuses what is left once the options are out and the command doesn't take: a mistyped option, or
+/// a word too many.
+fn check_words(args: &[String]) -> Result<(), String> {
+    if let Some(option) = args.iter().find(|a| a.starts_with("--")) {
+        return Err(format!("unknown option {option}\n{USAGE}"));
+    }
+    let most = match args.first().map(String::as_str) {
+        Some("inventory" | "report" | "events") => 1,
+        Some("import" | "check" | "port" | "upgrade-datapack") => 2,
+        // `fetch` and `carry` take any number of mod ids, and an unknown command has its own answer.
+        _ => return Ok(()),
+    };
+    match args.get(1 + most) {
+        Some(word) => Err(format!("unknown argument {word}\n{USAGE}")),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_a_command_does_not_take_are_refused() {
+        let check = |args: &[&str]| {
+            check_words(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())
+                .map_err(|e| e.lines().next().unwrap().to_owned())
+        };
+        assert_eq!(
+            check(&["inventory", "work", "--ofline"]),
+            Err("unknown option --ofline".into())
+        );
+        assert_eq!(
+            check(&["import", "pack.zip", "work", "more"]),
+            Err("unknown argument more".into())
+        );
+        for fine in [
+            &["import", "pack.zip", "work"][..],
+            &["inventory", "work"],
+            &["fetch", "work", "jei", "create"],
+            &["upgrade-datapack", "pack.zip"],
+            &["import"],
+            &[],
+        ] {
+            assert_eq!(check(fine), Ok(()), "{fine:?}");
+        }
+    }
 }
