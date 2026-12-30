@@ -768,6 +768,12 @@ fn convert_command(
     command
 }
 
+/// The last `count` lines of `text`.
+fn last_lines(text: &str, count: usize) -> Vec<&str> {
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(count)..].to_vec()
+}
+
 /// `logs [-f] [-n N]`: the last lines, from the running server or else from logs/latest.log.
 pub fn logs(dir: &Path, follow: bool, count: usize) -> Result<(), String> {
     let Some(client) = Client::open(dir)? else {
@@ -775,10 +781,8 @@ pub fn logs(dir: &Path, follow: bool, count: usize) -> Result<(), String> {
             return Err("no server is running to follow".into());
         }
         let path = dir.join("logs/latest.log");
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let lines: Vec<&str> = text.lines().collect();
-        for line in &lines[lines.len().saturating_sub(count)..] {
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        for line in last_lines(&String::from_utf8_lossy(&bytes), count) {
             println!("{line}");
         }
         return Ok(());
@@ -812,6 +816,23 @@ mod tests {
 
     fn words(w: &[&str]) -> Vec<String> {
         w.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// A player's or a mod's bytes in the log, or a write cut short, don't hide the rest of it.
+    #[test]
+    fn a_stopped_servers_log_is_read_past_a_line_that_is_not_utf_8() {
+        let dir = std::env::temp_dir().join(format!("horizon-server-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+        std::fs::write(
+            dir.join("logs/latest.log"),
+            b"first\ncaf\xe9\nStopping the server\n",
+        )
+        .unwrap();
+        logs(&dir, false, 50).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(last_lines("a\nb\nc\n", 2), ["b", "c"]);
+        assert_eq!(last_lines("a\n", 50), ["a"]);
     }
 
     #[test]
