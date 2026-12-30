@@ -288,11 +288,7 @@ fn backup_name(args: &[String]) -> Result<Option<&str>, String> {
     match args {
         [] => Ok(None),
         [name] if !name.starts_with('-') => Ok(Some(name)),
-        [name] => Err(unknown_word("backup", name)),
-        [_, word, ..] => Err(format!(
-            "{}; a name with spaces goes in quotes",
-            unknown_word("backup", word)
-        )),
+        [word] | [_, word, ..] => Err(unknown_word("backup", word)),
     }
 }
 
@@ -695,8 +691,8 @@ mod command_words_tests {
         );
         assert_eq!(backup_name(&[]), Ok(None));
         assert_eq!(
-            backup_name(&words(&["before the update"])),
-            Ok(Some("before the update"))
+            backup_name(&words(&["before-update"])),
+            Ok(Some("before-update"))
         );
         assert!(
             backup_name(&words(&["--help"]))
@@ -706,7 +702,7 @@ mod command_words_tests {
         assert!(
             backup_name(&words(&["before", "the", "update"]))
                 .unwrap_err()
-                .contains("goes in quotes")
+                .starts_with("backup: unknown argument the")
         );
     }
 }
