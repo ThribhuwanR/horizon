@@ -548,8 +548,10 @@ fn decode_html_entities(s: &str) -> String {
     out
 }
 
-fn styled(text: &str, spans: &Spans, t: &Theme) -> StyledText {
-    let highlights = spans.iter().map(|(range, span)| {
+/// The spans' styles as gpui draws them: in order and without overlap, each piece in every style that covers it
+/// (`~~old **value**~~` is struck through to its end).
+fn highlights(spans: &Spans, t: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
+    let styles = spans.iter().map(|(range, span)| {
         let style = match span {
             Span::Strong => HighlightStyle {
                 font_weight: Some(FontWeight::SEMIBOLD),
@@ -579,8 +581,11 @@ fn styled(text: &str, spans: &Spans, t: &Theme) -> StyledText {
         };
         (range.clone(), style)
     });
-    StyledText::new(SharedString::from(text.to_owned()))
-        .with_highlights(highlights.collect::<Vec<_>>())
+    gpui::combine_highlights(styles, []).collect()
+}
+
+fn styled(text: &str, spans: &Spans, t: &Theme) -> StyledText {
+    StyledText::new(SharedString::from(text.to_owned())).with_highlights(highlights(spans, t))
 }
 
 /// The space between blocks. The glass look sets notes as the mockup's: 14 px on 1.55 at 75 %,
@@ -742,6 +747,8 @@ fn block(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_launcher::backend::Appearance;
+    use horizon_launcher::themes::Accent;
 
     /// Each block as a line: its kind, and its text with what a test needs.
     fn shown(blocks: &[Block]) -> Vec<String> {
@@ -757,6 +764,36 @@ mod tests {
                 Block::Image { url, alt } => format!("image {url} | {alt}"),
             })
             .collect()
+    }
+
+    /// gpui draws only styles that are in order and don't overlap: the rest it skips.
+    #[test]
+    fn styles_inside_each_other_all_show() {
+        let theme = Theme::for_appearance(
+            Appearance::Dark,
+            Accent::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        let blocks = parse("~~old **bold** `code`~~ and *see [here](https://example.org)*");
+        let [Block::Paragraph(text, spans)] = &blocks[..] else {
+            panic!("{:?}", shown(&blocks));
+        };
+        let styles = highlights(spans, &theme);
+        assert!(styles.windows(2).all(|w| w[0].0.end <= w[1].0.start));
+        let of = |word: &str| {
+            let at = text.find(word).unwrap();
+            let held = styles.iter().find(|(range, _)| range.contains(&at));
+            held.map(|(_, style)| *style).unwrap_or_default()
+        };
+        for struck in ["old", "bold", "code"] {
+            assert!(of(struck).strikethrough.is_some(), "{struck}");
+        }
+        assert_eq!(of("bold").font_weight, Some(FontWeight::SEMIBOLD));
+        assert_eq!(of("code").background_color, Some(theme.plate_soft));
+        assert_eq!(of("and"), HighlightStyle::default());
+        assert_eq!(of("see").font_style, Some(FontStyle::Italic));
+        assert_eq!(of("here").font_style, Some(FontStyle::Italic));
+        assert_eq!(of("here").color, Some(theme.ink));
     }
 
     /// The items of a tight list have no paragraphs, so an item's text is still waiting when a
