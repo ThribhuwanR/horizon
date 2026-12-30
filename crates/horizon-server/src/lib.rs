@@ -309,7 +309,9 @@ fn restore_words(args: &[String]) -> Result<Restore<'_>, String> {
             return Err(unknown_word("restore", word));
         }
         _ => {
-            return Err("restore needs a backup first (`horizon-server backups` lists them)".into());
+            return Err(
+                "restore needs a backup first (`horizon-server backups` lists them)".into(),
+            );
         }
     };
     let mut words = Restore {
