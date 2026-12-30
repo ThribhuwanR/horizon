@@ -83,7 +83,7 @@ impl Config {
     /// The defaults with the `RELAY_*` environment variables applied: an error for a setting the relay
     /// can't run with as given ([`Config::check`]), and for a value that does not parse.
     pub fn from_env() -> Result<Self, String> {
-        Self::from_vars(|name| std::env::var(name).ok())
+        Self::from_vars(variable)
     }
 
     /// [`Config::from_env`] over any source of variables (the tests give a table). A variable that is
@@ -162,6 +162,12 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// The environment variable `name`. One that isn't Unicode is set all the same: its text, with U+FFFD in it,
+/// doesn't parse, so it is refused by name instead of taken for unset.
+pub fn variable(name: &str) -> Option<String> {
+    std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
 }
 
 /// The TCP port to listen on, from `PORT` as `get` gives it: 7000 when unset or empty, an error when it
