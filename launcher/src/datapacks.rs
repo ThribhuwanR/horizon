@@ -380,9 +380,11 @@ fn counts(list: &[(String, usize)]) -> String {
     list.iter()
         .map(|(k, n)| {
             let k = k.replace('_', " ");
+            // Packs for 1.20 and older name their folders in the plural: `functions`.
+            let one = k.strip_suffix('s').unwrap_or(&k);
             match *n == 1 || k == "worldgen" {
-                true => format!("{n} {k}"),
-                false => format!("{n} {k}s"),
+                true => format!("{n} {one}"),
+                false => format!("{n} {one}s"),
             }
         })
         .collect::<Vec<_>>()
