@@ -439,6 +439,8 @@ class StripProse(unittest.TestCase):
             (".kt", '"""a 5" pipe in C:\\"""'),
             (".kt", '"""PipeEvent is a "pipe""""'),
             (".toml", '"""\na 5" pipe\n"""'),
+            (".toml", '1 # a pipe starts with """, not "'),
+            (".toml", "'a # and a \" pipe'"),
         ]:
             with self.subTest(suffix=suffix, block=block):
                 stripped = _strip_prose(f'a = {block}\nAnimalTameEvent e; b = "x";\n', suffix)

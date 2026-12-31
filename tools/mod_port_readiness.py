@@ -551,6 +551,18 @@ def _strip_prose(text: str, suffix: str = "") -> str:
                 i = n if end < 0 else end + 1 + hashes
                 out.append('""')
                 continue
+        # TOML's own comments and literal strings: a quote inside them starts nothing.
+        if suffix == ".toml" and c == "#":
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            out.append(" ")
+            continue
+        if suffix == ".toml" and c == "'":
+            quote = "'''" if text.startswith("'''", i) else "'"
+            j = text.find(quote, i + len(quote))
+            i = n if j < 0 else j + len(quote)
+            out.append("''")
+            continue
         # Text block (Java, TOML) or raw string (Kotlin): quotes inside it end nothing.
         if suffix != ".rs" and text.startswith('"""', i):
             i += 3
@@ -588,10 +600,7 @@ def _strip_prose(text: str, suffix: str = "") -> str:
                 continue
         out.append(c)
         i += 1
-    stripped = "".join(out)
-    if suffix == ".toml":
-        stripped = re.sub(r"(?m)^\s*#.*$", " ", stripped)
-    return stripped
+    return "".join(out)
 
 
 # How deep jars inside jars are read (`META-INF/jars`, `META-INF/jarjar`).
