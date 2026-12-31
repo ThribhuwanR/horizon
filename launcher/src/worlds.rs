@@ -613,7 +613,7 @@ pub(crate) fn played_at(millis: i64) -> Option<SystemTime> {
 /// The file a world's own fields are read from, and when it changed: the game's list takes
 /// `level.horizon.dat` first (a native save, whose `level.dat` is only a guard), then `level.dat`,
 /// then a lone `level.dat_old`.
-fn level_file(world: &Path) -> Option<(PathBuf, SystemTime)> {
+pub(crate) fn level_file(world: &Path) -> Option<(PathBuf, SystemTime)> {
     use horizon_platform::world::world_storage::NATIVE_LEVEL;
 
     [NATIVE_LEVEL, "level.dat", "level.dat_old"]
