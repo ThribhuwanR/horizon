@@ -314,9 +314,12 @@ impl<'a> Validation<'a> {
                 .try_for_each(|modifier| self.modifier(modifier));
         }
         self.typed(value, UNTYPED_MODIFIER)?;
-        // A mod's modifier may use these names for its own, and `sequence` has `functions`.
-        if !matches!(kind(value), "" | "sequence") {
-            self.current_keys(value)?;
+        match kind(value) {
+            // A mod's modifier may use these names for its own.
+            "" => {}
+            // Its `functions` are what it runs.
+            "sequence" if value.get("conditions").is_none() => {}
+            _ => self.current_keys(value)?,
         }
         if self.condition(&value["condition"])? == Some(false) {
             return Ok(());
@@ -325,6 +328,7 @@ impl<'a> Validation<'a> {
             "enchanted_count_increase" if !self.any_context => {
                 Err("attacking_entity is unavailable")
             }
+            "enchanted_count_increase" => self.provider(&value["count"]),
             "copy_state" if !self.any_context => Err("block_state is unavailable"),
             "apply_bonus" if !self.fishing => Err("tool is unavailable"),
             "copy_name" | "copy_components" if !self.has_target(&value["source"]) => {
@@ -412,6 +416,23 @@ impl<'a> Validation<'a> {
             "entity_properties" | "entity_scores" if !self.has_target(&value["entity"]) => {
                 Ok(Some(false))
             }
+            "entity_scores" if self.any_context => {
+                for score in value["scores"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|s| s.values())
+                {
+                    match score.get("type") {
+                        Some(_) => self.provider(score)?,
+                        None => self.range(score)?,
+                    }
+                }
+                Ok(None)
+            }
+            "random_chance" if self.any_context => {
+                self.provider(&value["chance"])?;
+                Ok(None)
+            }
             "int_value_check" | "float_value_check" => {
                 self.provider(&value["value"])?;
                 self.range(&value["test"])?;
@@ -475,6 +496,7 @@ impl<'a> Validation<'a> {
                 &["fallback"]
             }
             "storage" => &["fallback"],
+            "constant" if self.any_context => &["value"],
             "uniform" => &["min", "max"],
             "binomial" => &["n", "p"],
             "sub" | "div" | "mod" | "floor_div" | "floor_mod" => &["left", "right"],
@@ -787,6 +809,39 @@ mod tests {
             ),
             ("g_rolls", pool(json!({"rolls": count, "entries": []}))),
             (
+                "ga_constant",
+                pool(json!({"rolls": {"type": "minecraft:constant", "value": count}})),
+            ),
+            (
+                "gb_looting",
+                pool(item(
+                    "modifier",
+                    json!({"type": "minecraft:enchanted_count_increase", "count": count}),
+                )),
+            ),
+            (
+                "gc_sequence",
+                pool(item(
+                    "modifier",
+                    json!({"type": "minecraft:sequence", "conditions": [], "functions": []}),
+                )),
+            ),
+            (
+                "gd_chance",
+                pool(item(
+                    "condition",
+                    json!({"type": "minecraft:random_chance", "chance": count}),
+                )),
+            ),
+            (
+                "ge_scores",
+                pool(item(
+                    "condition",
+                    json!({"type": "minecraft:entity_scores", "entity": "this",
+                        "scores": {"fine": {"min": 1, "max": 2}, "old": {"min": count}}}),
+                )),
+            ),
+            (
                 "h_current",
                 pool(item(
                     "modifier",
@@ -819,6 +874,11 @@ mod tests {
                 faulty("e_modifier", UNTYPED_MODIFIER),
                 faulty("f_count", UNTYPED_NUMBER),
                 faulty("g_rolls", UNTYPED_NUMBER),
+                faulty("ga_constant", UNTYPED_NUMBER),
+                faulty("gb_looting", UNTYPED_NUMBER),
+                faulty("gc_sequence", OLD_CONDITIONS),
+                faulty("gd_chance", UNTYPED_NUMBER),
+                faulty("ge_scores", UNTYPED_NUMBER),
             ]
         );
         // The loot command still takes them, as vanilla's does.
