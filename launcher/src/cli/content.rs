@@ -164,7 +164,8 @@ pub(super) fn multiplayer(action: MultiplayerCmd, as_json: bool) -> Result<(), S
             let mut list = server_list::List::load(&home);
             list.add(name.as_deref().unwrap_or(""), &address)?;
             list.save(&home)?;
-            let added = list.servers().into_iter().find(|s| s.ip == address.trim());
+            // `add` puts it last.
+            let added = list.servers().pop();
             match added.filter(|_| as_json) {
                 Some(server) => json(value(&server)),
                 None => println!("Added {}.", address.trim()),

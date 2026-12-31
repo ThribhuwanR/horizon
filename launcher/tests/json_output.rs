@@ -69,6 +69,8 @@ fn commands_that_change_something_print_json_too() {
 
     let server = json(root, &["multiplayer", "add", "play.example.org"]);
     assert_eq!(server["address"], "play.example.org");
+    let again = ["multiplayer", "add", "play.example.org", "--name", "Again"];
+    assert_eq!(json(root, &again)["name"], "Again");
     let gone = json(root, &["multiplayer", "remove", "1"]);
     assert_eq!(gone["removed"], server);
     assert_eq!(
