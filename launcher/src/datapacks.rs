@@ -376,13 +376,36 @@ impl Coverage {
     }
 }
 
+/// The folders of a data pack, `tags/` included, that had a plural name before 1.21.
+const PLURAL: [&str; 12] = [
+    "advancements",
+    "blocks",
+    "entity_types",
+    "fluids",
+    "functions",
+    "game_events",
+    "item_modifiers",
+    "items",
+    "loot_tables",
+    "predicates",
+    "recipes",
+    "structures",
+];
+
 fn counts(list: &[(String, usize)]) -> String {
     list.iter()
         .map(|(k, n)| {
-            let k = k.replace('_', " ");
-            // Packs for 1.20 and older name their folders in the plural: `functions`.
-            let one = k.strip_suffix('s').unwrap_or(&k);
-            match *n == 1 || k == "worldgen" {
+            // Packs for 1.20 and older name these folders in the plural.
+            let (folder, tag) = match k.strip_suffix(" tag") {
+                Some(folder) => (folder, " tag"),
+                None => (k.as_str(), ""),
+            };
+            let folder = match PLURAL.contains(&folder) {
+                true => &folder[..folder.len() - 1],
+                false => folder,
+            };
+            let one = format!("{folder}{tag}").replace('_', " ");
+            match *n == 1 || one == "worldgen" {
                 true => format!("{n} {one}"),
                 false => format!("{n} {one}s"),
             }
