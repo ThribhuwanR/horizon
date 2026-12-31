@@ -192,9 +192,7 @@ fn write(
     };
     for (rel, file) in files {
         let bytes = match rel.as_str() {
-            rel if LEVELS.contains(&rel.rsplit('/').next().unwrap_or_default()) => {
-                shareable_level(file)?
-            }
+            rel if is_level(rel) => shareable_level(file)?,
             "options.txt" => shareable_options(file)?,
             "servers.dat" => shareable_servers(file)?,
             _ => fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?,
@@ -309,6 +307,11 @@ fn walk(
 
 /// options.txt without `lastServer`, the address the player last typed in Direct Connection: the
 /// only server address the game keeps there. Every other byte goes as it is.
+/// Whether an exported path is a world's own level file: `saves/<world>/<one of LEVELS>`.
+fn is_level(rel: &str) -> bool {
+    matches!(rel.split('/').collect::<Vec<_>>()[..], ["saves", _, file] if LEVELS.contains(&file))
+}
+
 fn shareable_options(file: &Path) -> Result<Vec<u8>, String> {
     let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(option_lines(&bytes)
