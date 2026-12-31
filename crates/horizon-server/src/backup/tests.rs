@@ -26,6 +26,9 @@ fn the_newest_automatic_backup_has_an_age() {
     // A backup made by hand, however new, is not the automatic one.
     put(file_name(made + secs(500), None).unwrap());
     assert_eq!(auto_age(&dir, &config, made), None);
+    // Neither is a folder with such a name, alone or beside an older backup.
+    std::fs::create_dir(dir.join(DIR).join("2099-01-01_00-00-00-auto.zip")).unwrap();
+    assert_eq!(auto_age(&dir, &config, made), None);
     put(auto_name(made));
     put(auto_name(made - secs(86_400)));
     assert_eq!(auto_age(&dir, &config, made + secs(7200)), Some(secs(7200)));

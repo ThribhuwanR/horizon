@@ -689,6 +689,16 @@ fn is_stamp(text: &str) -> bool {
         && within(17, 0, 59)
 }
 
+/// The automatic backups in one folder, newest first: regular files named `<stamp>-auto.zip`. A
+/// backup labelled by hand `nightly-auto`, a folder and a link are not automatic ones.
+fn automatic_in(backups: &Path) -> impl Iterator<Item = Backup> {
+    let suffix = format!("-{AUTO}.zip");
+    list_in(backups)
+        .into_iter()
+        .filter(move |b| b.name.strip_suffix(&suffix).is_some_and(is_stamp))
+        .filter(|b| std::fs::symlink_metadata(backups.join(&b.name)).is_ok_and(|m| m.is_file()))
+}
+
 /// Deletes the oldest automatic backups beyond `keep`. Backups made by hand, and files that only look
 /// like an automatic one, are neither deleted nor counted.
 pub fn prune(dir: &Path, config: &Config, keep: usize) -> Vec<String> {
@@ -699,12 +709,7 @@ pub fn prune(dir: &Path, config: &Config, keep: usize) -> Vec<String> {
         eprintln!("horizon-server: old backups stay: {e}");
         return Vec::new();
     }
-    let auto_suffix = format!("-{AUTO}.zip");
-    list_in(&backups)
-        .into_iter()
-        // Only `<stamp>-auto.zip`: a backup labelled by hand `nightly-auto` is not automatic.
-        .filter(|b| b.name.strip_suffix(&auto_suffix).is_some_and(is_stamp))
-        .filter(|b| std::fs::symlink_metadata(backups.join(&b.name)).is_ok_and(|m| m.is_file()))
+    automatic_in(&backups)
         .skip(keep)
         .filter(|b| std::fs::remove_file(backups.join(&b.name)).is_ok())
         .map(|b| b.name)
@@ -751,11 +756,9 @@ fn stamp_seconds(text: &str) -> Option<i64> {
 /// How long ago the newest automatic backup in the folder was made; `None` without one. One from
 /// the future (the clock was set back) counts as made now.
 pub fn auto_age(dir: &Path, config: &Config, now: SystemTime) -> Option<std::time::Duration> {
-    let suffix = format!("-{AUTO}.zip");
-    let made = list_checked(dir, config)
-        .ok()?
-        .iter()
-        .find_map(|b| stamp_seconds(b.name.strip_suffix(&suffix)?))?;
+    let backups = checked_directory(dir, config).ok()??;
+    let newest = automatic_in(&backups).next()?;
+    let made = stamp_seconds(newest.name.get(..STAMP_LEN)?)?;
     let made = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(u64::try_from(made).ok()?);
     Some(now.duration_since(made).unwrap_or_default())
 }
