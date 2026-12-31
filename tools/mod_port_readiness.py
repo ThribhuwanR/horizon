@@ -561,6 +561,9 @@ def _strip_prose(text: str, suffix: str = "") -> str:
             quote = "'''" if text.startswith("'''", i) else "'"
             j = text.find(quote, i + len(quote))
             i = n if j < 0 else j + len(quote)
+            # As below, a multiline one may end with quotes of its own.
+            while len(quote) == 3 and i < n and text[i] == "'":
+                i += 1
             out.append("''")
             continue
         # Text block (Java, TOML) or raw string (Kotlin): quotes inside it end nothing.
