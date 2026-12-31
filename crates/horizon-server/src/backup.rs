@@ -382,6 +382,7 @@ fn create_archive(
     require_no_swap(dir)?;
     let world = dir.join(&config.world.name);
     world_storage::require_no_conversion_journal(&world).map_err(|e| e.to_string())?;
+    remove_cut_off(&backups);
     let path = backups.join(file_name);
     let part = backups.join(format!("{file_name}.part"));
     // Owner only: a backup holds server.toml and server.properties, with the API token, the
@@ -705,6 +706,52 @@ pub fn prune(dir: &Path, config: &Config, keep: usize) -> Vec<String> {
         .filter(|b| std::fs::remove_file(backups.join(&b.name)).is_ok())
         .map(|b| b.name)
         .collect()
+}
+
+/// Deletes the unfinished `<time>-<name>.zip.part` files a kill or a power cut left in the backups
+/// folder. One written to within the last day may still be in use by another process.
+fn remove_cut_off(backups: &Path) {
+    for entry in std::fs::read_dir(backups).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = name.ends_with(".zip.part")
+            && name.as_bytes().get(STAMP_LEN) == Some(&b'-')
+            && name.get(..STAMP_LEN).is_some_and(is_stamp);
+        let stale = entry
+            .metadata()
+            .ok()
+            .filter(|meta| meta.is_file())
+            .and_then(|meta| meta.modified().ok()?.elapsed().ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(24 * 60 * 60));
+        if ours && stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The seconds since 1970 a backup's own time stands for.
+fn stamp_seconds(text: &str) -> Option<i64> {
+    if !is_stamp(text) {
+        return None;
+    }
+    let number = |at: usize, len: usize| text[at..at + len].parse::<i64>().ok();
+    let days = horizon_platform::java_properties::days_from_civil(
+        number(0, 4)?,
+        number(5, 2)? as u32,
+        number(8, 2)? as u32,
+    );
+    Some(days * 86_400 + number(11, 2)? * 3600 + number(14, 2)? * 60 + number(17, 2)?)
+}
+
+/// How long ago the newest automatic backup in the folder was made; `None` without one. One from
+/// the future (the clock was set back) counts as made now.
+pub fn auto_age(dir: &Path, config: &Config, now: SystemTime) -> Option<std::time::Duration> {
+    let suffix = format!("-{AUTO}.zip");
+    let made = list_checked(dir, config)
+        .ok()?
+        .iter()
+        .find_map(|b| stamp_seconds(b.name.strip_suffix(&suffix)?))?;
+    let made = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(u64::try_from(made).ok()?);
+    Some(now.duration_since(made).unwrap_or_default())
 }
 
 pub fn auto_name(time: SystemTime) -> String {
