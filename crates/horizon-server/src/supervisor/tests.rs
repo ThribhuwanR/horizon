@@ -45,6 +45,14 @@ fn a_stop_typed_while_a_crashed_game_waits_to_restart_ends_the_server() {
     let asked = Instant::now();
     assert!(!wait_restart(&shared, &console, &force_stop, MAX_BACKOFF));
     assert!(asked.elapsed() < Duration::from_secs(10));
+    // One that comes just as the wait is over counts too.
+    tx.send("stop".to_owned()).unwrap();
+    assert!(!wait_restart(
+        &shared,
+        &console,
+        &force_stop,
+        Duration::ZERO
+    ));
 }
 
 /// A backup refused during a restart is tried at the next tick, not after

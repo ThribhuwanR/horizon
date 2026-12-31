@@ -579,7 +579,7 @@ fn wait_restart(
     wait: Duration,
 ) -> bool {
     let until = Instant::now() + wait;
-    while Instant::now() < until {
+    loop {
         // A panel's force-stop must end the supervisor instead of starting another engine.
         if force_stop.load(Ordering::SeqCst) {
             handle_force_stop(shared);
@@ -594,9 +594,13 @@ fn wait_restart(
             shared.proxy(|p| p.game_exited(true));
             return false;
         }
-        thread::sleep(Duration::from_millis(100));
+        // Only now, so that a stop from the last sleep still counts.
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        thread::sleep(left.min(Duration::from_millis(100)));
     }
-    true
 }
 
 const HOOK_RUNNING: &str =
