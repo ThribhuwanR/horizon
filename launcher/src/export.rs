@@ -4,9 +4,9 @@
 //!
 //! Only what makes the instance goes in, from a fixed list ([`FILES`], [`FOLDERS`]): never logs,
 //! screenshots, backups, caches, or anything tied to the player's account. A world goes without
-//! its per-player files (`players/`, `playerdata/`, `stats/`, `advancements/`) and its level.dat
-//! and level.dat_old without the player's UUID; options.txt and servers.dat go without the
-//! servers the player typed in Direct Connection.
+//! its per-player files (`players/`, `playerdata/`, `stats/`, `advancements/`) and its level files
+//! ([`LEVELS`]) without the player's UUID; options.txt and servers.dat go without the servers
+//! the player typed in Direct Connection.
 //!
 //! In a `.mrpack`, a resource pack the browser installed from Modrinth, still the same file, is
 //! listed by its download (`files`, with its SHA-1 and SHA-512) instead of being copied; the
@@ -14,6 +14,7 @@
 use crate::browser::installed::{Entry, Installed};
 use crate::browser::{FileRef, Kind, SourceId, GAME};
 use horizon_platform::world::nbt::{self, Limits, Tag};
+use horizon_platform::world::world_storage::NATIVE_LEVEL;
 use sha2::Digest;
 use std::fs;
 use std::io::{Read, Write};
@@ -39,6 +40,9 @@ const PER_PLAYER: [&str; 5] = [
     "advancements",
     "session.lock",
 ];
+/// The files that name a world's single player; `level.horizon.dat` is a native save's own.
+const LEVELS: [&str; 3] = ["level.dat", "level.dat_old", NATIVE_LEVEL];
+
 const INDEX: &str = "modrinth.index.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,7 +192,7 @@ fn write(
     };
     for (rel, file) in files {
         let bytes = match rel.as_str() {
-            rel if rel.ends_with("/level.dat") || rel.ends_with("/level.dat_old") => {
+            rel if LEVELS.contains(&rel.rsplit('/').next().unwrap_or_default()) => {
                 shareable_level(file)?
             }
             "options.txt" => shareable_options(file)?,
