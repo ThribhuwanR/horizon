@@ -53,6 +53,8 @@ fn a_new_backup_clears_the_ones_that_were_cut_off() {
         std::time::Duration::ZERO,
     );
     put("mine.zip.part", day);
+    // A backup's name takes no dot.
+    put("2026-10-14_17-46-40-notes.txt.zip.part", day);
     create(&dir, &config, "2026-10-16_17-46-40-auto.zip").unwrap();
     let mut left: Vec<String> = std::fs::read_dir(dir.join(DIR))
         .unwrap()
@@ -62,6 +64,7 @@ fn a_new_backup_clears_the_ones_that_were_cut_off() {
     assert_eq!(
         left,
         [
+            "2026-10-14_17-46-40-notes.txt.zip.part",
             "2026-10-15_17-46-40-auto.zip.part",
             "2026-10-16_17-46-40-auto.zip",
             "mine.zip.part"

@@ -149,14 +149,17 @@ pub fn file_name(time: SystemTime, name: Option<&str>) -> Result<String, String>
     stamped(time, name)
 }
 
-/// `<time>-<name>.zip` for a name made of letters, digits, `-` and `_`.
-fn stamped(time: SystemTime, name: &str) -> Result<String, String> {
-    if name.is_empty()
-        || name.len() > 64
-        || !name
+fn is_label(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
+}
+
+/// `<time>-<name>.zip` for a name made of letters, digits, `-` and `_`.
+fn stamped(time: SystemTime, name: &str) -> Result<String, String> {
+    if !is_label(name) {
         return Err(format!(
             "backup names use letters, digits, - and _ only (got {name:?})"
         ));
@@ -713,9 +716,12 @@ pub fn prune(dir: &Path, config: &Config, keep: usize) -> Vec<String> {
 fn remove_cut_off(backups: &Path) {
     for entry in std::fs::read_dir(backups).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let ours = name.ends_with(".zip.part")
-            && name.as_bytes().get(STAMP_LEN) == Some(&b'-')
-            && name.get(..STAMP_LEN).is_some_and(is_stamp);
+        let ours = name
+            .strip_suffix(".zip.part")
+            .and_then(|name| name.split_at_checked(STAMP_LEN))
+            .is_some_and(|(time, label)| {
+                is_stamp(time) && label.strip_prefix('-').is_some_and(is_label)
+            });
         let stale = entry
             .metadata()
             .ok()
