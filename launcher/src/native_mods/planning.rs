@@ -188,8 +188,12 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
         n.horizon != revision
             && (!n.mixin.is_empty() || !n.module.is_empty() || !n.bridge.is_empty())
     });
-    let (plan, mut notes) =
-        checked_plan(crate::held_update::Check::of(home, on, to), patches, &shown)?;
+    let checked = crate::browser::horizon::next_build::check(home, to);
+    let (mods, mut notes) = checked_plan(checked, patches, &shown)?;
+    // Registry failures can fall back to a direct build. An incomplete save scan cannot.
+    let plan = mods
+        .map(|mods| crate::held_update::Check::from_mods(home, on, to, mods))
+        .transpose()?;
     if let Some(plan) = &plan {
         align_trials(&mut verdicts, &plan.mods);
     }
@@ -232,22 +236,19 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
         .filter(|(id, v)| matches!(v, fit::Verdict::Untested { .. }) && !ids.contains(id))
         .map(|(id, _)| id.clone())
         .collect();
-    let trials = untested
-        .iter()
-        .filter(|id| {
-            found.iter().any(|b| {
-                &b.manifest.id == *id
-                    && (!b.native().mixin.is_empty()
-                        || !b.native().module.is_empty()
-                        || !b.native().bridge.is_empty())
-            })
+    let trials = untested.iter().filter(|id| {
+        found.iter().any(|b| {
+            &b.manifest.id == *id
+                && (!b.native().mixin.is_empty()
+                    || !b.native().module.is_empty()
+                    || !b.native().bridge.is_empty())
         })
-        .cloned();
-    // A check without a plan cannot promise the trial backups at the switch.
+    });
+    // Without a plan the switch can't check which mods the build only tries.
     for id in trials {
         if !plan
             .as_ref()
-            .is_some_and(|p| p.mods.trials.iter().any(|(m, _)| m == &id))
+            .is_some_and(|p| p.mods.trials.iter().any(|(m, _)| m == id))
         {
             return Err(Failed::Other(
                 notes
@@ -256,11 +257,14 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
                     .unwrap_or_else(|| crate::held_update::changed().into()),
             ));
         }
-        ids.push(id);
     }
-    let all = crate::worlds::list(home);
+    let all = crate::worlds::for_update(home, &ids)?;
     let at_stake = crate::worlds::saved_with(&all, &ids);
     let retry = verdicts.iter().any(|(id, v)| v.retry() && !replaced(id));
+    if let Some(check) = &plan {
+        notes.extend(crate::held_update::unchanged_lines(&check.mods));
+        notes.extend(crate::held_update::patch_warning(&check.mods));
+    }
     let along = plan.and_then(crate::held_update::Check::for_native);
     let worlds = match &along {
         Some(along) => crate::held_update::world_names(&along.worlds),
@@ -285,10 +289,10 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
 // another error prevents planning at all, a direct build cannot enforce the
 // patch choices. Keep the existing fallback for updates without patches.
 fn checked_plan(
-    checked: Result<crate::held_update::Check, String>,
+    checked: Result<crate::held_update::Mods, String>,
     patches: bool,
     shown: &str,
-) -> Result<(Option<crate::held_update::Check>, Vec<String>), Failed> {
+) -> Result<(Option<crate::held_update::Mods>, Vec<String>), Failed> {
     match checked {
         Ok(plan) => Ok((Some(plan), Vec::new())),
         Err(why) if patches => Err(Failed::Other(crate::held_update::unknown(shown, &why))),

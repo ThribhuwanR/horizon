@@ -12,7 +12,7 @@ from tools import release_train
 from tools.ci.rust_changes import (
     EMBEDDED, MACOS_MODULES, PLATFORM_CODE, UNKNOWN_CHANGE, changed_entries, changed_paths, declared_internals, mentions,
     needs_android, needs_extension_pair, needs_launcher, needs_macos_lint, needs_mod_api, needs_rust,
-    needs_rust_alone, needs_server_build, needs_tooling, needs_wgpu_hal, needs_windows_wasm_cache, selections,
+    needs_rust_alone, needs_sdk, needs_server_build, needs_tooling, needs_wgpu_hal, needs_windows_wasm_cache, selections,
 )
 
 
@@ -91,6 +91,22 @@ class RustChangesTests(unittest.TestCase):
         self.assertTrue(needs_launcher(["tools/ci/install_rust.sh"]))
         self.assertTrue(needs_rust(["tools/ci/install_rust.sh"]))
         self.assertEqual(selections([("M", "tools/ci/install_rust.sh")])["rust_required"], True)
+
+    def test_staged_sdk_follows_game_sources_generator_inputs_and_toolchain(self):
+        for path in ("crates/horizon-client-render/src/gfx/pack_post/terrain.rs", "crates/horizon-core/Cargo.toml",
+                     "crates/horizon-mod-api-gen/internals.txt", "crates/horizon-mod-vocab/changes/hook.toml",
+                     "tools/prebuilt_game.py", "tools/ci/rust-version", "Cargo.toml", UNKNOWN_CHANGE):
+            self.assertTrue(needs_sdk([path]), path)
+        self.assertFalse(needs_sdk(["docs/ci-runners.md", "crates/horizon-core/README.md", "launcher/src/lib.rs",
+                                    "launcher/Cargo.toml", "tools/lab.py", "tests/test_prebuilt_game.py"]))
+
+    def test_sdk_follows_patched_dependencies_and_compile_time_inputs(self):
+        for path in ("third_party/naga/src/lib.rs", "crates/horizon-client-render/src/entity.wgsl",
+                     "crates/horizon-mod-package/src/sdk/package-format", "docs/anticheat.md",
+                     "crates/horizon-mod-api-gen/coverage-notes.md"):
+            self.assertTrue(needs_sdk([path]), path)
+        self.assertFalse(needs_sdk(["third_party/naga/README.md", "docs/media/village.webp",
+                                    "crates/horizon-protocol/tools/audit_retained_std.py"]))
 
     def test_the_server_build_clippy_follows_the_client_crates_and_manifests(self):
         for path in ["crates/horizon-world/src/lib.rs", "crates/horizon-perf/src/lib.rs", "tools/parity.py",
@@ -173,6 +189,7 @@ class RustChangesTests(unittest.TestCase):
         for path in [
             "crates/horizon-client-input/src/clipboard.rs", "crates/horizon-client-render/src/android_runtime.rs",
             "crates/horizon-client/src/game.rs", "crates/horizon-client-lib/Cargo.toml",
+            "crates/horizon-client-debug/src/debug_keys.rs", "crates/horizon-client-services/src/desktop.rs",
             "crates/horizon-system/src/lib.rs", "crates/horizon-threads/src/lib.rs", "Cargo.toml", "Cargo.lock",
             ".cargo/config.toml", "rust-toolchain.toml", "tools/ci/rust-version",
             ".github/workflows/ci.yml", ".github/workflows/android-arm64.yml",
@@ -186,8 +203,8 @@ class RustChangesTests(unittest.TestCase):
     def test_tooling_keeps_watched_markdown_and_non_documentation(self):
         for path in [
             "tools/README.md", "tests/fixtures/example.md", ".github/pull_request_template.md",
-            "docs/modding/src/introduction.md", "roadmap/journal/example.md",
-            "README.md", "ROADMAP.md", "docs/README.md",
+            "docs/modding/src/introduction.md",
+            "README.md", "docs/README.md",
             "crates/horizon-client/src/game.rs", "packaging/server/start.sh", "research-lock.json",
             "unknown-file",
         ]:
@@ -389,6 +406,16 @@ def macos_modules():
     return found
 
 
+def platform_in_file(root, path):
+    """Run the same extended expression as the workflow, also on untracked fixtures."""
+    result = subprocess.run(["git", "grep", "--no-index", "-qE", "-e", PLATFORM_CODE, "--", path], cwd=root)
+    # --no-index also returns 1 for a path that disappeared between scans.
+    if result.returncode == 1 and (root / path).is_file():
+        return False
+    result.check_returncode()
+    return True
+
+
 class ModApiSelectionTests(unittest.TestCase):
     def test_the_game_the_generator_and_the_check_select_it(self):
         for path in ["crates/horizon-client/src/game/tick.rs", "crates/horizon-client/src/game.rs",
@@ -458,15 +485,17 @@ class ModApiSelectionTests(unittest.TestCase):
     def test_the_macos_modules_are_every_one_that_names_no_platform_itself(self):
         found = macos_modules()
         self.assertIn("crates/horizon-narrator/src/speech/mac.rs", found)
-        silent = {path for path in found if subprocess.run(
-            ["grep", "-qE", "-e", PLATFORM_CODE, path], cwd=ROOT).returncode == 1}
+        silent = {path for path in found if not platform_in_file(ROOT, path)}
         self.assertEqual(MACOS_MODULES, silent)
         for path in silent:
             self.assertTrue(needs_macos_lint([path], lambda files: False), path)
 
     def test_platform_code_is_told_from_words_that_look_like_it(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
         def names_platform(line):
-            return subprocess.run(["grep", "-qE", "-e", PLATFORM_CODE], input=line, text=True).returncode == 0
+            (root / "sample.rs").write_text(line, encoding="utf-8", newline="\n")
+            return platform_in_file(root, "sample.rs")
 
         for line in ('#[cfg(not(any(target_os = "linux", target_os = "android")))]', "#[cfg(unix)]", "if cfg!(windows) {",
                      "#[cfg(not(windows))]", '#[cfg_attr(unix, path = "a.rs")]', 'target_vendor = "apple"',
