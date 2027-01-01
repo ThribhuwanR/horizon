@@ -438,16 +438,23 @@ pub const NEW_WORLD_PACKS: &str = "new-world-datapacks";
 /// Create World's temporary pack folder holding `game_dir`'s [`NEW_WORLD_PACKS`], and their ids,
 /// to show them selected in the Data Packs screen. `None` when there are none.
 pub fn seed_create_world(game_dir: &Path) -> Option<(PathBuf, Vec<String>)> {
+    seed_create_world_with(game_dir, &crate::packs::DirectoryValidator::game())
+}
+fn seed_create_world_with(
+    game_dir: &Path,
+    validator: &crate::packs::DirectoryValidator,
+) -> Option<(PathBuf, Vec<String>)> {
     let from = game_dir.join(NEW_WORLD_PACKS);
     if from.is_symlink() {
         return None;
     }
-    let ids: Vec<String> = discover_folder(&from).into_iter().map(|p| p.id).collect();
+    let packs = discover_folder_with(&from, validator);
+    let ids: Vec<String> = packs.into_iter().map(|p| p.id).collect();
     if ids.is_empty() {
         return None;
     }
     let seeded = temp_folder().map_err(|e| e.to_string()).and_then(|dir| {
-        let copied = copy_packs(&from, &dir);
+        let copied = copy_packs_with(&from, &dir, validator);
         if copied.is_err() {
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -568,9 +575,20 @@ pub fn write_selection(
 /// priority first (`WorldOpenFlows.recreateWorldData` keeps the world's `DataConfiguration`).
 /// The built-in pack is selected unless the world turned it off.
 pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>, Vec<String>) {
+    for_recreate_with(world, saved, &crate::packs::DirectoryValidator::game())
+}
+fn for_recreate_with(
+    world: &Path,
+    saved: Option<&Selection>,
+    validator: &crate::packs::DirectoryValidator,
+) -> (Option<PathBuf>, Vec<String>) {
+    let from = world.join("datapacks");
     // Vanilla doesn't open a world with a link in it to recreate it either.
-    let linked = world.join("datapacks").is_symlink();
-    let packs = if linked { Vec::new() } else { discover(world) };
+    let packs = if from.is_symlink() {
+        Vec::new()
+    } else {
+        discover_folder_with(&from, validator)
+    };
     // No flags here: the recreated world keeps the original's
     // `enabled_features`, and the flag-aware load re-adds the feature packs
     // it asks for (`for_recreate`'s selection only seeds the new world's
@@ -583,7 +601,7 @@ pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>
         return (None, selected);
     }
     let dir = temp_folder().ok().and_then(|dir| {
-        if copy_packs(&world.join("datapacks"), &dir).is_ok() {
+        if copy_packs_with(&from, &dir, validator).is_ok() {
             Some(dir)
         } else {
             let _ = std::fs::remove_dir_all(&dir);
@@ -606,7 +624,7 @@ fn copy_packs_with(
 ) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{} -> {}: {e}", from.display(), to.display());
     not_a_link(from)?;
-    let mut seen = HashSet::from([std::fs::canonicalize(from).map_err(err)?]);
+    let root = std::fs::canonicalize(from).map_err(err)?;
     not_a_link(to)?;
     std::fs::create_dir_all(to).map_err(err)?;
     for e in std::fs::read_dir(from).map_err(err)? {
@@ -614,6 +632,8 @@ fn copy_packs_with(
         let pack = crate::packs::copied_pack_path(&e.path(), validator)
             .map_err(|err| format!("{}: {err}", e.path().display()))?;
         if let Some(pack) = pack {
+            // Each pack starts anew: two of them may link to the same folder, and both need it.
+            let mut seen = HashSet::from([root.clone()]);
             copy(&pack, &to.join(e.file_name()), &mut seen)?;
         }
     }
@@ -630,7 +650,7 @@ fn not_a_link(path: &Path) -> Result<(), String> {
         Err(err) => Err(format!("{}: {err}", path.display())),
     }
 }
-/// Follow allowed links while copying each canonical folder at most once across all packs.
+/// Follow allowed links while copying each canonical folder at most once for each pack.
 fn copy(from: &Path, to: &Path, seen: &mut HashSet<PathBuf>) -> Result<(), String> {
     let fail = |e: &dyn std::fmt::Display| format!("{} -> {}: {e}", from.display(), to.display());
     let err = |e: std::io::Error| fail(&e);

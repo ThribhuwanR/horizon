@@ -785,6 +785,63 @@ fn a_link_that_is_not_allowed_is_not_copied_with_the_packs() {
     let validator = DirectoryValidator::parse(&list);
     assert!(copy_packs_with(&packs, &root.path().join("world"), &validator).is_err());
 }
+/// Two packs with an allowed link to one folder both come with a new world and a recreated one.
+#[cfg(unix)]
+#[test]
+fn packs_that_share_an_allowed_folder_both_go_into_a_new_world() {
+    use crate::packs::DirectoryValidator;
+    let root = tempfile::tempdir().unwrap();
+    let (game, shared) = (root.path().join("game"), root.path().join("shared"));
+    std::fs::create_dir_all(shared.join("v/function")).unwrap();
+    std::fs::write(shared.join("v/function/a.mcfunction"), "say a").unwrap();
+    let packs = game.join(NEW_WORLD_PACKS);
+    for pack in ["islands", "void"] {
+        std::fs::create_dir_all(packs.join(pack)).unwrap();
+        let meta = r#"{"pack":{"description":""}}"#;
+        std::fs::write(packs.join(pack).join("pack.mcmeta"), meta).unwrap();
+        std::os::unix::fs::symlink(&shared, packs.join(pack).join("data")).unwrap();
+    }
+    let list = root.path().join(crate::packs::ALLOWED_SYMLINKS_CONFIG_NAME);
+    std::fs::write(&list, shared.display().to_string()).unwrap();
+    let validator = DirectoryValidator::parse(&list);
+    let both = ["file/islands", "file/void"];
+    let whole = |dir: &Path| {
+        let file = |pack: &str| dir.join(pack).join("data/v/function/a.mcfunction");
+        assert!(file("islands").is_file() && file("void").is_file());
+    };
+    // Create World: its folder and selection, then the world itself.
+    let (temp, ids) = seed_create_world_with(&game, &validator).unwrap();
+    assert_eq!(ids, both);
+    let world = root.path().join("world");
+    install(&temp, &world).unwrap();
+    std::fs::remove_dir_all(&temp).unwrap();
+    whole(&world.join("datapacks"));
+    let found: Vec<String> = discover(&world).into_iter().map(|p| p.id).collect();
+    assert_eq!(found, both);
+    // Re-Create, from a world that holds the links themselves.
+    let saved = root.path().join("saved");
+    std::fs::create_dir(&saved).unwrap();
+    std::fs::rename(&packs, saved.join("datapacks")).unwrap();
+    let (temp, selected) = for_recreate_with(&saved, None, &validator);
+    let temp = temp.unwrap();
+    whole(&temp);
+    std::fs::remove_dir_all(&temp).unwrap();
+    assert!(
+        both.iter().all(|id| selected.iter().any(|s| s == id)),
+        "{selected:?}"
+    );
+    // One pack still visits a folder once only.
+    let twice = saved.join("datapacks/void/again");
+    std::os::unix::fs::symlink(&shared, twice).unwrap();
+    assert!(
+        copy_packs_with(
+            &saved.join("datapacks"),
+            &root.path().join("twice"),
+            &validator
+        )
+        .is_err()
+    );
+}
 /// A pack without its files must stop the world from being made; a refused one must not.
 #[cfg(unix)]
 #[test]
